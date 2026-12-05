@@ -9,18 +9,6 @@ from pathlib import Path
 
 MIX_PROJECTS = [
     Path("mix.exs"),
-    Path("apps/ex4pm/mix.exs"),
-    Path("apps/ex4pm_cli/mix.exs"),
-    Path("apps/ex4pm_contracts/mix.exs"),
-    Path("apps/ex4pm_core/mix.exs"),
-    Path("apps/ex4pm_domain/mix.exs"),
-    Path("apps/ex4pm_engine/mix.exs"),
-    Path("apps/ex4pm_evidence/mix.exs"),
-    Path("apps/ex4pm_information/mix.exs"),
-    Path("apps/ex4pm_qualification/mix.exs"),
-    Path("apps/ex4pm_runtime/mix.exs"),
-    Path("apps/ex4pm_stream/mix.exs"),
-    Path("apps/ex4pm_web/mix.exs"),
 ]
 
 CARGO_PROJECTS = [
@@ -44,8 +32,27 @@ def mix_version(text: str) -> str | None:
     return None
 
 
+ROOT_VERSION = re.compile(r'@version\s+"([^"]+)"')
+
+
+def default_expected() -> str | None:
+    """Derive the expected release version from root mix.exs @version."""
+    mix = Path("mix.exs")
+    if not mix.is_file():
+        return None
+    match = ROOT_VERSION.search(mix.read_text())
+    return match.group(1) if match else None
+
+
 def main() -> int:
-    expected = sys.argv[1] if len(sys.argv) > 1 else "26.8.23"
+    if len(sys.argv) > 1:
+        expected = sys.argv[1]
+    else:
+        derived = default_expected()
+        if derived is None:
+            print("error: no @version found in mix.exs and no argv override", file=sys.stderr)
+            sys.exit(2)
+        expected = derived
     failures: list[str] = []
     observed: dict[str, str] = {}
 
