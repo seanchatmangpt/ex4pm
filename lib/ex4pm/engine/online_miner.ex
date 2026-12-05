@@ -4,6 +4,21 @@ defmodule Ex4pm.Engine.OnlineMiner do
 
   Maintains streaming DFG topology, variant frequencies, agent fleet lifecycles,
   and real-time behavioral conformance against reference BEAM process contracts.
+
+  ## Bounded state
+
+  Per-run state is capped. `start_link/1` opts `:max_tracked_runs` (app env
+  `:online_miner_max_tracked_runs`, default 10_000) evicts the least-recently-updated run
+  (trace + agent record); an evicted run simply stops contributing and increments the
+  `evicted` counter (visible in `get_summary/1`). `:max_activities` (app env
+  `:online_miner_max_activities`, default 10_000) bounds the distinct keys of activity
+  counts, starts, ends, DFG edges and deviations; keys first seen beyond the cap are not tracked.
+
+  `:max_refusals` (env `:online_miner_max_refusals`, default 1_000) keeps the newest refusals,
+  evicting the oldest. `:max_trace_events_per_run` (env `:online_miner_max_trace_events_per_run`,
+  default 10_000) and `:max_agents_per_run` (env `:online_miner_max_agents_per_run`, default
+  10_000) bound a single run: an event that would exceed either is dropped whole and counted in
+  the `dropped` summary counter. Trace length is a per-run counter, never `length/1`.
   """
 
   use GenServer
@@ -83,7 +98,28 @@ defmodule Ex4pm.Engine.OnlineMiner do
       # Deviations / Anomaly tracking
       deviations: %{},
       conformance_stats: %{observed_transitions: 0, non_conformant_transitions: 0, fitness: 1.0},
-      refusals: []
+      refusals: [],
+      # Bounded-state bookkeeping
+      max_tracked_runs:
+        Keyword.get(opts, :max_tracked_runs) || env_cap(:online_miner_max_tracked_runs, 10_000),
+      max_activities:
+        Keyword.get(opts, :max_activities) || env_cap(:online_miner_max_activities, 10_000),
+      max_refusals:
+        Keyword.get(opts, :max_refusals) || env_cap(:online_miner_max_refusals, 1_000),
+      max_trace_events_per_run:
+        Keyword.get(opts, :max_trace_events_per_run) ||
+          env_cap(:online_miner_max_trace_events_per_run, 10_000),
+      max_agents_per_run:
+        Keyword.get(opts, :max_agents_per_run) ||
+          env_cap(:online_miner_max_agents_per_run, 10_000),
+      evicted: 0,
+      dropped: 0,
+      refusals_len: 0,
+      trace_lens: %{},
+      run_seq_counter: 0,
+      run_seq: %{},
+      run_agents: %{},
+      run_order: :gb_trees.empty()
     }
 
     {:ok, state}
@@ -122,7 +158,9 @@ defmodule Ex4pm.Engine.OnlineMiner do
       total_variants: map_size(state.variants),
       dfg_edge_count: map_size(state.dfg_edges),
       conformance_fitness: state.conformance_stats.fitness,
-      refusal_count: length(state.refusals)
+      refusal_count: state.refusals_len,
+      evicted: state.evicted,
+      dropped: state.dropped
     }
 
     {:reply, summary, state}
@@ -185,44 +223,86 @@ defmodule Ex4pm.Engine.OnlineMiner do
     {:reply, report, state}
   end
 
-  def handle_call(:reset, _from, _state) do
-    {:ok, clean_state} = init([])
+  def handle_call(:reset, _from, state) do
+    {:ok, clean_state} =
+      init(
+        max_tracked_runs: state.max_tracked_runs,
+        max_activities: state.max_activities,
+        max_refusals: state.max_refusals,
+        max_trace_events_per_run: state.max_trace_events_per_run,
+        max_agents_per_run: state.max_agents_per_run,
+        subscriber: state.subscriber,
+        canonical_flow: state.canonical_flow
+      )
+
     {:reply, :ok, clean_state}
   end
 
   # Internal Process Intelligence Computation
 
   defp process_event(%Event{} = event, state) do
+    {run_id, agent_id} = run_and_agent(event)
+
+    cond do
+      Map.get(state.trace_lens, run_id, 0) >= state.max_trace_events_per_run ->
+        %{state | dropped: state.dropped + 1}
+
+      agent_overflow?(state, run_id, agent_id) ->
+        %{state | dropped: state.dropped + 1}
+
+      true ->
+        do_process_event(event, state, run_id, agent_id)
+    end
+  end
+
+  # Without an agent id the run id stands in, so agents-per-run stays bounded by the run
+  # (a per-event "case-<id>" fallback would mint one agent record per event).
+  defp run_and_agent(event) do
+    explicit_run = extract_attr(event, ["run_id", :run_id])
+
     agent_id =
       extract_attr(event, ["agent_id", :agent_id, "producer_id", :producer_id]) ||
-        default_case_id(event)
+        explicit_run || default_case_id(event)
 
-    run_id = extract_attr(event, ["run_id", :run_id]) || agent_id
+    {explicit_run || agent_id, agent_id}
+  end
+
+  defp agent_overflow?(state, run_id, agent_id) do
+    case Map.fetch(state.run_agents, run_id) do
+      {:ok, set} ->
+        MapSet.size(set) >= state.max_agents_per_run and not MapSet.member?(set, agent_id)
+
+      :error ->
+        false
+    end
+  end
+
+  defp do_process_event(%Event{} = event, state, run_id, agent_id) do
     standing = extract_attr(event, ["standing", :standing]) || :alive
     repo = extract_attr(event, ["repository", :repository, "repo", :repo])
     activity = event.activity
 
     # 1. Update activity frequencies
-    new_activity_counts =
-      case Map.fetch(state.activity_counts, activity) do
-        :error -> Map.put(state.activity_counts, activity, 1)
-        {:ok, v} -> Map.put(state.activity_counts, activity, v + 1)
-      end
+    cap = state.max_activities
+    new_activity_counts = bump(state.activity_counts, activity, cap)
 
     # 2. Update agent trace and DFG edges
     trace = Map.get(state.traces, run_id, [])
     new_trace = [event | trace]
     new_traces = Map.put(state.traces, run_id, new_trace)
+    new_len = Map.get(state.trace_lens, run_id, 0) + 1
+
+    new_ends =
+      case trace do
+        [] -> bump(state.ends, activity, cap)
+        [prev | _] -> state.ends |> unbump(prev.activity) |> bump(activity, cap)
+      end
 
     {new_dfg, new_starts, new_conformance, new_deviations} =
       case trace do
         [] ->
           # First event in this trace
-          updated_starts =
-          case Map.fetch(state.starts, activity) do
-            :error -> Map.put(state.starts, activity, 1)
-            {:ok, v} -> Map.put(state.starts, activity, v + 1)
-          end
+          updated_starts = bump(state.starts, activity, cap)
           {state.dfg_edges, updated_starts, state.conformance_stats, state.deviations}
 
         [prev_event | _] ->
@@ -232,6 +312,9 @@ defmodule Ex4pm.Engine.OnlineMiner do
 
           updated_edges =
             case Map.fetch(state.dfg_edges, edge) do
+              :error when map_size(state.dfg_edges) >= cap ->
+                state.dfg_edges
+
               :error ->
                 Map.put(
                   state.dfg_edges,
@@ -272,10 +355,7 @@ defmodule Ex4pm.Engine.OnlineMiner do
             if is_conformant do
               state.deviations
             else
-              case Map.fetch(state.deviations, edge) do
-                :error -> Map.put(state.deviations, edge, 1)
-                {:ok, v} -> Map.put(state.deviations, edge, v + 1)
-              end
+              bump(state.deviations, edge, cap)
             end
 
           {updated_edges, state.starts, updated_conf, updated_devs}
@@ -290,7 +370,7 @@ defmodule Ex4pm.Engine.OnlineMiner do
       state: agent_state,
       last_activity: activity,
       last_timestamp: event.timestamp,
-      event_count: length(new_trace),
+      event_count: new_len,
       standing: normalize_standing(standing),
       repository: repo
     }
@@ -298,21 +378,25 @@ defmodule Ex4pm.Engine.OnlineMiner do
     new_agents = Map.put(state.agents, agent_id, agent_record)
 
     # 4. Check refusals
-    new_refusals =
+    {new_refusals, new_refusals_len} =
       if String.starts_with?(to_string(activity), "refusal") or
            String.starts_with?(to_string(activity), "REFUSED") or standing in [:refused, :blocked] do
-        [
-          %{
-            agent_id: agent_id,
-            run_id: run_id,
-            activity: activity,
-            timestamp: event.timestamp,
-            details: event.attributes
-          }
-          | state.refusals
-        ]
+        entry = %{
+          agent_id: agent_id,
+          run_id: run_id,
+          activity: activity,
+          timestamp: event.timestamp,
+          details: event.attributes
+        }
+
+        # Newest first; oldest evicted once the cap is exceeded.
+        if state.refusals_len >= state.max_refusals do
+          {Enum.take([entry | state.refusals], state.max_refusals), state.max_refusals}
+        else
+          {[entry | state.refusals], state.refusals_len + 1}
+        end
       else
-        state.refusals
+        {state.refusals, state.refusals_len}
       end
 
     # 5. Update variants (recomputed for this trace)
@@ -325,14 +409,114 @@ defmodule Ex4pm.Engine.OnlineMiner do
       | total_events: state.total_events + 1,
         agents: new_agents,
         traces: new_traces,
+        trace_lens: Map.put(state.trace_lens, run_id, new_len),
         dfg_edges: new_dfg,
         activity_counts: new_activity_counts,
         starts: new_starts,
+        ends: new_ends,
+        refusals_len: new_refusals_len,
         conformance_stats: new_conformance,
         deviations: new_deviations,
         refusals: new_refusals,
         variants: new_variants
     }
+    |> touch_run(run_id, agent_id)
+    |> evict_runs()
+  end
+
+  # Increment `key`; a key not yet present is dropped once the map holds `cap` keys.
+  defp bump(map, key, cap) do
+    case Map.fetch(map, key) do
+      {:ok, v} -> Map.put(map, key, v + 1)
+      :error when map_size(map) >= cap -> map
+      :error -> Map.put(map, key, 1)
+    end
+  end
+
+  # Decrement `key` (the run's previous last activity); drop at zero, ignore if untracked.
+  defp unbump(map, key) do
+    case Map.fetch(map, key) do
+      {:ok, 1} -> Map.delete(map, key)
+      {:ok, v} -> Map.put(map, key, v - 1)
+      :error -> map
+    end
+  end
+
+  # LRU bookkeeping over runs: run_id => seq, seq => run_id (oldest first);
+  # run_agents: run_id => MapSet of agent ids seen in that run.
+  defp touch_run(state, run_id, agent_id) do
+    seq = state.run_seq_counter + 1
+
+    order =
+      case Map.fetch(state.run_seq, run_id) do
+        {:ok, old} -> :gb_trees.delete(old, state.run_order)
+        :error -> state.run_order
+      end
+
+    %{
+      state
+      | run_seq_counter: seq,
+        run_seq: Map.put(state.run_seq, run_id, seq),
+        run_order: :gb_trees.insert(seq, run_id, order),
+        run_agents:
+          Map.update(state.run_agents, run_id, MapSet.new([agent_id]), &MapSet.put(&1, agent_id))
+    }
+  end
+
+  # Evicted runs stop contributing: trace and agent record dropped, counted in `evicted`.
+  defp evict_runs(%{max_tracked_runs: max, traces: traces} = state) when map_size(traces) <= max,
+    do: state
+
+  defp evict_runs(state) do
+    {_seq, run_id, order} = :gb_trees.take_smallest(state.run_order)
+    run_key = to_string(run_id)
+
+    # Every agent record of the evicted run goes with it (unless since claimed by a newer run).
+    agents =
+      state.run_agents
+      |> Map.get(run_id, MapSet.new())
+      |> Enum.reduce(state.agents, fn agent_id, acc ->
+        case Map.fetch(acc, agent_id) do
+          {:ok, %{run_id: ^run_key}} -> Map.delete(acc, agent_id)
+          _ -> acc
+        end
+      end)
+
+    # The evicted run's variant contribution is withdrawn so a late return does not double-count.
+    variants =
+      case Map.get(state.traces, run_id, []) do
+        [] ->
+          state.variants
+
+        trace ->
+          path = trace |> Enum.reverse() |> Enum.map(& &1.activity)
+
+          case Map.get(state.variants, path) do
+            nil -> state.variants
+            1 -> Map.delete(state.variants, path)
+            count -> Map.put(state.variants, path, count - 1)
+          end
+      end
+
+    evict_runs(%{
+      state
+      | run_order: order,
+        run_seq: Map.delete(state.run_seq, run_id),
+        run_agents: Map.delete(state.run_agents, run_id),
+        traces: Map.delete(state.traces, run_id),
+        trace_lens: Map.delete(state.trace_lens, run_id),
+        agents: agents,
+        variants: variants,
+        evicted: state.evicted + 1
+    })
+  end
+
+  @doc "Cap from app env `key` (positive integer) or `default`."
+  def env_cap(key, default) do
+    case Application.get_env(:ex4pm, key, default) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> default
+    end
   end
 
   defp update_variants(variants, old_trace, new_path) do

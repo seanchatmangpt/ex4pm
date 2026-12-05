@@ -140,6 +140,8 @@ defmodule Ex4pm.Qualification.ReferenceRailCourt do
     )
   end
 
+  @max_response_bytes 4 * 1024 * 1024
+
   defp https_json(url, ca, payload) do
     body = Jason.encode!(payload)
 
@@ -152,11 +154,25 @@ defmodule Ex4pm.Qualification.ReferenceRailCourt do
 
     request = {String.to_charlist(url), [], ~c"application/json", body}
 
-    case :httpc.request(:post, request, [ssl: ssl], body_format: :binary) do
-      {:ok, {{_version, 200, _reason}, _headers, response}} -> Jason.decode(response)
-      {:ok, {{_version, status, _reason}, _headers, response}} -> {:error, {status, response}}
-      {:error, reason} -> {:error, reason}
+    http_opts = [timeout: 10_000, connect_timeout: 3_000, ssl: ssl]
+
+    case :httpc.request(:post, request, http_opts, body_format: :binary) do
+      {:ok, {{_version, status, _reason}, _headers, response}} ->
+        with {:ok, response} <- cap_body(response, @max_response_bytes) do
+          if status == 200, do: Jason.decode(response), else: {:error, {status, response}}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
+  end
+
+  @doc false
+  @spec cap_body(binary(), non_neg_integer()) ::
+          {:ok, binary()} | {:error, {:response_too_large, non_neg_integer(), non_neg_integer()}}
+  def cap_body(body, max) when is_binary(body) do
+    size = byte_size(body)
+    if size <= max, do: {:ok, body}, else: {:error, {:response_too_large, size, max}}
   end
 
   defp write_result(output_dir, result) do

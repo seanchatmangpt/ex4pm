@@ -15,7 +15,7 @@ defmodule Ex4pmEngine.Wasm.Admission do
     * l.164-166 -- `expected_sha256: hex | :unpinned | nil`; `nil` fails
       closed.
     * l.174-182 -- digest check first, then compile, imports, exports; only
-      a fully admitted `{engine, module}` is cached in `:persistent_term`.
+      a fully admitted `{engine, module}` is cached in an owned `:ets` table.
     * l.229-261 -- imports judged against an allowlist; an unavailable or
       empty allowlist admits NOTHING (never allow-all).
 
@@ -46,7 +46,11 @@ defmodule Ex4pmEngine.Wasm.Admission do
   (`details.missing`).
   """
 
+  use GenServer
+
   alias Ex4pm.Refusal
+
+  @table :ex4pm_wasm_admission_cache
 
   @manifest_path Path.expand("../../../priv/wasm4pm/MANIFEST.json", __DIR__)
   @external_resource @manifest_path
@@ -112,9 +116,10 @@ defmodule Ex4pmEngine.Wasm.Admission do
 
     result =
       with :ok <- check_digest(hex, Keyword.get(opts, :expected_sha256)) do
+        ensure_started()
         key = cache_key(hex, allowlist, required)
 
-        case :persistent_term.get(key, nil) do
+        case lookup_cached(key) do
           %{} = entry -> {:ok, entry}
           nil -> compile_and_admit(hex, bytes, allowlist, required, key)
         end
@@ -127,11 +132,17 @@ defmodule Ex4pmEngine.Wasm.Admission do
   @doc "Drops every cached admission (tests / deliberate re-admission)."
   @spec purge_cache() :: :ok
   def purge_cache do
-    for {{__MODULE__, :admitted, _, _} = key, _} <- :persistent_term.get() do
-      :persistent_term.erase(key)
-    end
+    case Process.whereis(__MODULE__) do
+      nil ->
+        :ok
 
-    :ok
+      _pid ->
+        try do
+          GenServer.call(__MODULE__, :purge_cache, :infinity)
+        catch
+          :exit, {:noproc, _} -> :ok
+        end
+    end
   end
 
   # -- digest pin (FIRST) --------------------------------------------------
@@ -168,9 +179,91 @@ defmodule Ex4pmEngine.Wasm.Admission do
          :ok <- check_imports(Wasmex.Module.imports(module), allowlist),
          :ok <- check_exports(Wasmex.Module.exports(module), required) do
       entry = %{sha256: "sha256:" <> hex, engine: engine, module: module, allowlist: allowlist}
-      :persistent_term.put(key, entry)
+      remember(key, entry)
       {:ok, entry}
     end
+  end
+
+  # Bounded cache: distinct keys are capped (`config :ex4pm, :wasm_admission_cache_cap`,
+  # default 256); the oldest-inserted key is evicted first. Stored in an owned `:ets` table
+  # (never `:persistent_term`, so cache eviction never triggers global BEAM literal-area GC)
+  # with insertion order serialized through the owning GenServer.
+  defp remember(key, entry) do
+    ensure_started()
+    GenServer.call(__MODULE__, {:remember, key, entry}, :infinity)
+  end
+
+  defp lookup_cached(key) do
+    case :ets.lookup(@table, key) do
+      [{^key, %{} = entry}] -> entry
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp ensure_started do
+    case Process.whereis(__MODULE__) do
+      nil ->
+        case GenServer.start(__MODULE__, :ok, name: __MODULE__) do
+          {:ok, _pid} -> :ok
+          {:error, {:already_started, _pid}} -> :ok
+          other -> raise "admission cache owner failed: #{inspect(other)}"
+        end
+
+      _pid ->
+        :ok
+    end
+  end
+
+  @impl true
+  def init(:ok) do
+    if :ets.whereis(@table) == :undefined do
+      try do
+        :ets.new(@table, [:named_table, :set, :protected, read_concurrency: true])
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+
+    {:ok, %{order: []}}
+  end
+
+  @impl true
+  def handle_call({:remember, key, entry}, _from, %{order: order} = state) do
+    cap = cache_cap()
+
+    order = List.delete(order, key) ++ [key]
+    {evict, keep} = Enum.split(order, max(length(order) - cap, 0))
+    Enum.each(evict, &:ets.delete(@table, &1))
+    :ets.insert(@table, {key, entry})
+
+    {:reply, :ok, %{state | order: keep}}
+  end
+
+  def handle_call(:purge_cache, _from, state) do
+    :ets.delete_all_objects(@table)
+    {:reply, :ok, %{state | order: []}}
+  end
+
+  @doc "Maximum distinct cached admissions (app env `:wasm_admission_cache_cap`, default 256)."
+  @spec cache_cap() :: pos_integer()
+  def cache_cap do
+    case Application.get_env(:ex4pm, :wasm_admission_cache_cap, 256) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> 256
+    end
+  end
+
+  @doc "Number of cached admissions."
+  @spec cache_size() :: non_neg_integer()
+  def cache_size do
+    case :ets.whereis(@table) do
+      :undefined -> 0
+      _ -> :ets.info(@table, :size) || 0
+    end
+  rescue
+    ArgumentError -> 0
   end
 
   # Wasmex.Module.compile/2 also accepts WAT text; the court admits binary wasm only.

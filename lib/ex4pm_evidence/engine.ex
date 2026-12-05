@@ -252,13 +252,143 @@ defmodule Ex4pmEvidence.Engine do
     files =
       Keyword.get(opts, :files, ["lib/ex4pm_engine/powl.ex", "lib/ex4pm_evidence/conformance.ex"])
 
-    file_entries =
-      Enum.map(files, fn file ->
-        content = if File.exists?(file), do: File.read!(file), else: file
-        hash = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower)
-        %{file: file, hash: hash}
-      end)
+    root = opts |> Keyword.get(:root, File.cwd!()) |> Path.expand()
 
+    with {:ok, file_entries} <- spdx_file_entries(files, root) do
+      do_build_spdx_manifest(package_name, version, file_entries)
+    end
+  end
+
+  defp spdx_file_entries(files, root) do
+    Enum.reduce_while(files, {:ok, []}, fn file, {:ok, acc} ->
+      case spdx_content(file, root) do
+        {:ok, content} ->
+          hash = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower)
+          {:cont, {:ok, [%{file: file, hash: hash} | acc]}}
+
+        {:error, _} = err ->
+          {:halt, err}
+      end
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      err -> err
+    end
+  end
+
+  # Existing file inside the evidence root -> its bytes; non-file string ->
+  # the literal (historical behaviour); path escaping the root -> typed error.
+  defp spdx_content(file, root) when is_binary(file) do
+    expanded = Path.expand(file, root)
+
+    case File.lstat(expanded) do
+      {:error, :enoent} ->
+        {:ok, file}
+
+      {:error, reason} ->
+        {:error, {:file_read_failed, file, reason}}
+
+      {:ok, %File.Stat{type: type}} ->
+        cond do
+          expanded != root and not String.starts_with?(expanded, root <> "/") ->
+            {:error, {:path_escapes_evidence_root, file}}
+
+          type == :symlink and dangling?(expanded) ->
+            {:error, {:file_read_failed, file, :dangling_symlink}}
+
+          true ->
+            read_confined(file, expanded, root)
+        end
+    end
+  end
+
+  defp spdx_content(file, _root), do: {:error, {:invalid_file_entry, file}}
+
+  defp dangling?(path) do
+    match?({:error, reason} when reason in [:enoent, :enotdir], File.stat(path))
+  end
+
+  # Symlink-aware confinement: the real path of the file must stay within the
+  # real path of the root, and the target must be a regular file.
+  defp read_confined(file, expanded, root) do
+    with {:ok, real_root} <- realpath(root),
+         {:ok, real_file} <- realpath(expanded),
+         true <- real_file == real_root or String.starts_with?(real_file, real_root <> "/"),
+         {:ok, content, size} <- read_raw(real_file),
+         {:ok, again} <- realpath(expanded),
+         true <- again == real_file and byte_size(content) == size do
+      {:ok, content}
+    else
+      false -> {:error, {:path_escapes_evidence_root, file}}
+      {:error, :symlink_loop} -> {:error, {:path_escapes_evidence_root, file}}
+      {:ok, %File.Stat{}} -> {:error, {:not_regular_file, file}}
+      {:error, reason} -> {:error, {:file_read_failed, file, reason}}
+    end
+  end
+
+  # Opens once, then checks type and reads through the same descriptor.
+  defp read_raw(real_file) do
+    case File.open(real_file, [:read, :binary, :raw]) do
+      {:ok, fd} ->
+        try do
+          with {:ok, %File.Stat{type: :regular, size: size}} <- File.stat(real_file),
+               {:ok, content} <- pread_all(fd, size) do
+            {:ok, content, size}
+          end
+        after
+          :file.close(fd)
+        end
+
+      {:error, :eisdir} ->
+        {:ok, %File.Stat{type: :directory}}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp pread_all(_fd, 0), do: {:ok, ""}
+
+  defp pread_all(fd, size) do
+    case :file.pread(fd, 0, size) do
+      {:ok, data} -> {:ok, data}
+      :eof -> {:ok, ""}
+      {:error, _} = err -> err
+    end
+  end
+
+  @max_symlink_hops 40
+
+  @doc false
+  @spec realpath(Path.t()) :: {:ok, Path.t()} | {:error, :symlink_loop}
+  def realpath(path) do
+    [top | parts] = path |> Path.expand() |> Path.split()
+    walk_real(parts, top, @max_symlink_hops)
+  end
+
+  defp walk_real([], acc, _hops), do: {:ok, acc}
+  defp walk_real(["." | rest], acc, hops), do: walk_real(rest, acc, hops)
+  defp walk_real([".." | rest], acc, hops), do: walk_real(rest, Path.dirname(acc), hops)
+
+  defp walk_real([seg | rest], acc, hops) do
+    candidate = Path.join(acc, seg)
+
+    case File.read_link(candidate) do
+      {:ok, _target} when hops <= 0 ->
+        {:error, :symlink_loop}
+
+      {:ok, target} ->
+        case Path.split(target) do
+          ["/" | tparts] -> walk_real(tparts ++ rest, "/", hops - 1)
+          tparts -> walk_real(tparts ++ rest, acc, hops - 1)
+        end
+
+      {:error, _} ->
+        walk_real(rest, candidate, hops)
+    end
+  end
+
+  defp do_build_spdx_manifest(package_name, version, file_entries) do
     batch_content = Enum.map_join(file_entries, "", & &1.hash)
     package_digest = :crypto.hash(:sha256, batch_content) |> Base.encode16(case: :lower)
 

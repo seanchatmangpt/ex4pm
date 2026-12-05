@@ -80,15 +80,31 @@ defmodule Ex4pm.Standing.Coded do
   def parse(str) when is_binary(str) do
     case Regex.run(~r/\A([A-Z0-9_]+)(?:\[([^\]]*)\])?\z/, str) do
       [_, standing_str] ->
-        {:ok, new(standing_str |> String.downcase() |> String.to_atom())}
+        {:ok, new(standing_atom(standing_str))}
 
       [_, standing_str, code] ->
-        {:ok, new(standing_str |> String.downcase() |> String.to_atom(), code)}
+        {:ok, new(standing_atom(standing_str), code)}
 
       nil ->
         :error
     end
   end
+
+  @vocabulary %{
+    "ALIVE" => :alive,
+    "PARTIAL_ALIVE" => :partial_alive,
+    "PASS" => :pass,
+    "BLOCKED" => :blocked,
+    "UNVERIFIED" => :unverified,
+    "PARTIAL" => :partial,
+    "UNKNOWN" => :unknown,
+    "BUILD_BROKEN" => :build_broken,
+    "UNSUPPORTED" => :unsupported,
+    "REFUSED" => :refused
+  }
+
+  # Closed vocabulary: anything outside it maps to :unverified, never minted.
+  defp standing_atom(str), do: Map.get(@vocabulary, str, :unverified)
 
   @doc "Rank/min dispatch: accepts a bare atom or a coded struct, via its `.standing` field."
   @spec rank(atom() | t()) :: non_neg_integer()

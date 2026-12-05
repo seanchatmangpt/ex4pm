@@ -121,12 +121,15 @@ defmodule Ex4pmEngine.Cognition.Prolog do
   def is_var(atom) when is_atom(atom) do
     str = Atom.to_string(atom)
     first_char = String.first(str)
-    first_char >= "A" and first_char <= "Z"
+    first_char != nil and first_char >= "A" and first_char <= "Z"
   end
+
+  # Renamed (clause-local) variables: {:"$var", original_name, depth}; no atom minting.
+  def is_var({:"$var", name, depth}) when is_atom(name) and is_integer(depth), do: true
 
   def is_var(_), do: false
 
-  defp resolve_var(v, env) when is_atom(v) do
+  defp resolve_var(v, env) when is_atom(v) or is_tuple(v) do
     if is_var(v) and Map.has_key?(env, v) do
       resolve_var(Map.get(env, v), env)
     else
@@ -159,8 +162,11 @@ defmodule Ex4pmEngine.Cognition.Prolog do
 
   defp rename_vars(term, depth) do
     cond do
+      is_atom(term) and is_var(term) ->
+        {:"$var", term, depth}
+
       is_var(term) ->
-        String.to_atom("#{term}_#{depth}")
+        term
 
       is_tuple(term) ->
         Tuple.to_list(term)

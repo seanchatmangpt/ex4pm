@@ -24,6 +24,9 @@ defmodule Ex4pmEngine.Reactors.AutoFdePlannerReactor.PortRegistry do
 
   @impl GenServer
   def init(:ok) do
+    # Tables must stay :public: put/delete/record_kill run in the calling step
+    # processes (run/3 and compensate/4), not in this GenServer, so :protected
+    # would raise for every non-owner writer. Keys are bounded by in-flight request ids.
     :ets.new(@table, [:named_table, :public, :set])
     :ets.new(@audit, [:named_table, :public, :set])
     {:ok, %{}}
@@ -66,6 +69,14 @@ end
 defmodule Ex4pmEngine.Reactors.AutoFdePlannerReactor.RunScript do
   @moduledoc """
   Reactor step that executes an external planner command with ordered compensation.
+
+  ## Configuration (required)
+
+  Scripts run only when they resolve inside an allow-listed planner directory, set via
+  the step option `:planner_dirs` or `config :ex4pm, :planner_dirs, [dir, ...]`. With
+  neither set the allow-list is empty and every script is refused with
+  `{:error, {:script_not_allowed, path}}` (fail-closed; no default to the world-writable
+  temp dir).
   """
 
   use Reactor.Step
@@ -74,6 +85,23 @@ defmodule Ex4pmEngine.Reactors.AutoFdePlannerReactor.RunScript do
 
   @impl true
   def run(%{script: script, input: input, request_id: request_id}, _context, options) do
+    case Ex4pm.PathConfinement.confine(script, planner_dirs(options)) do
+      {:ok, resolved} -> execute(resolved, input, request_id, options)
+      {:error, {:path_outside_roots, path}} -> {:error, {:script_not_allowed, path}}
+      {:error, :eloop} -> {:error, {:script_not_allowed, script}}
+    end
+  end
+
+  # Allow-list of planner directories: step option `:planner_dirs`, then
+  # `config :ex4pm, :planner_dirs`. Fail-closed: no entry means empty list, so every
+  # script is refused with `{:script_not_allowed, path}`.
+  defp planner_dirs(options) do
+    Keyword.get(options, :planner_dirs) ||
+      Application.get_env(:ex4pm, :planner_dirs) ||
+      []
+  end
+
+  defp execute(script, input, request_id, options) do
     timeout_ms = Keyword.get(options, :timeout_ms, 5_000)
 
     port =

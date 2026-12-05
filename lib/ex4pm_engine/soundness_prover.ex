@@ -52,7 +52,8 @@ defmodule Ex4pmEngine.SoundnessProver do
           Enum.filter(net.arcs, fn arc -> arc.source == t_id end)
           |> Enum.map(& &1.target)
 
-        {String.to_atom(t_id),
+        # Transition ids stay as-is (binaries): never minted into atoms.
+        {t_id,
          %{
            inputs: in_places,
            outputs: out_places,

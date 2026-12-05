@@ -257,6 +257,13 @@ defmodule Ex4pm.Engine.Ferroplan.Session do
 
   defp call_opts(opts), do: Keyword.take(opts, [:timeout])
 
+  # Allowlisted op -> atom table (built at compile time); unknown ops never mint atoms.
+  @op_atoms Map.new(@lifecycle ++ @mutating ++ @readonly, &{&1, String.to_atom(&1)})
+
+  @doc false
+  @spec op_atom(String.t()) :: atom()
+  def op_atom(op), do: Map.get(@op_atoms, op, :unknown_op)
+
   defp run_op(op, args, call_opts, state) do
     cond do
       state.transport == nil ->
@@ -274,7 +281,7 @@ defmodule Ex4pm.Engine.Ferroplan.Session do
         result = guest(state, op, args, merged)
 
         :telemetry.execute(
-          [:ex4pm, :engine, :ferroplan, :session, String.to_atom(op)],
+          [:ex4pm, :engine, :ferroplan, :session, op_atom(op)],
           %{duration: System.monotonic_time() - t0},
           %{ok: match?({:ok, _}, result), session: state.id}
         )

@@ -297,8 +297,14 @@ defmodule Ex4pm.Engine.Ferroplan.Sessions do
 
   defp normalize_op(_), do: :error
 
-  defp truthy(args, key),
-    do: Map.get(args, key) == true or Map.get(args, String.to_atom(key)) == true
+  defp truthy(args, key) do
+    Map.get(args, key) == true or
+      try do
+        Map.get(args, String.to_existing_atom(key)) == true
+      rescue
+        ArgumentError -> false
+      end
+  end
 
   defp budget(opts) do
     %{

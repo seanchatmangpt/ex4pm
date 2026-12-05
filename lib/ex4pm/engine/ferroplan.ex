@@ -337,7 +337,7 @@ defmodule Ex4pm.Engine.Ferroplan do
        %Result{
          engine: :ferroplan,
          operation: operation,
-         algorithm: String.to_atom(op),
+         algorithm: op_atom(op),
          subject_hash: Ex4pm.Core.Hash.digest(subject),
          standing: standing_for(op),
          value: response,
@@ -356,6 +356,13 @@ defmodule Ex4pm.Engine.Ferroplan do
   # plan_production is always candidate-only: never claim :alive from it.
   defp standing_for("plan_production"), do: :partial_alive
   defp standing_for(_), do: :alive
+
+  # Allowlist op string -> atom (compile-time); unknown ops never mint atoms.
+  @op_atoms Map.new(Map.values(@ops) ++ ["plan"], &{&1, String.to_atom(&1)})
+
+  @doc false
+  @spec op_atom(String.t()) :: atom()
+  def op_atom(op), do: Map.get(@op_atoms, op, :unknown_op)
 
   defp fetch_op(:plan), do: {:ok, "plan"}
 
@@ -505,7 +512,7 @@ defmodule Ex4pm.Engine.Ferroplan do
       )
 
     :telemetry.execute(
-      [:ex4pm, :engine, :ferroplan, String.to_atom(op)],
+      [:ex4pm, :engine, :ferroplan, op_atom(op)],
       %{duration: System.monotonic_time() - t0},
       %{ok: match?({:ok, _}, result)}
     )

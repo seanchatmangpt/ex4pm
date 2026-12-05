@@ -8,24 +8,48 @@ defmodule Ex4pm.Stream.Producer do
 
   @impl true
   def init(opts) do
-    events = opts |> Keyword.fetch!(:events) |> Enum.to_list()
-    {:producer, %{events: events, ack_target: Keyword.get(opts, :ack_target)}}
+    events = Keyword.fetch!(opts, :events)
+    # Demand-driven pull: hold an Enumerable.reduce continuation, never materialise the source.
+    cont = fn acc -> Enumerable.reduce(events, acc, &suspend_each/2) end
+    {:producer, %{cont: cont, ack_target: Keyword.get(opts, :ack_target)}}
   end
 
   @impl true
-  def handle_demand(demand, %{events: events} = state) when demand > 0 do
-    {to_emit, remaining} = Enum.split(events, demand)
+  def handle_demand(demand, %{cont: cont} = state) when demand > 0 do
+    {events, cont} = pull(cont, demand)
 
     messages =
-      Enum.map(to_emit, fn event ->
+      Enum.map(events, fn event ->
         %Broadway.Message{
           data: event,
           acknowledger: {__MODULE__, state.ack_target || make_ref(), nil}
         }
       end)
 
-    {:noreply, messages, %{state | events: remaining}}
+    {:noreply, messages, %{state | cont: cont}}
   end
+
+  defp suspend_each(item, acc), do: {:suspend, [item | acc]}
+
+  # Pulls at most `n` items; returns {items_in_order, next_continuation}.
+  defp pull(cont, n), do: pull(cont, n, [])
+
+  defp pull(cont, 0, acc), do: {Enum.reverse(acc), cont}
+
+  defp pull(cont, n, acc) when is_function(cont, 1) do
+    case cont.({:cont, []}) do
+      {:suspended, [item], next} ->
+        pull(next, n - 1, [item | acc])
+
+      {:done, _} ->
+        {Enum.reverse(acc), &exhausted/1}
+
+      {:halted, _} ->
+        {Enum.reverse(acc), &exhausted/1}
+    end
+  end
+
+  defp exhausted(_), do: {:done, []}
 
   @impl Broadway.Acknowledger
   def ack(target, successful, failed) when is_pid(target) do

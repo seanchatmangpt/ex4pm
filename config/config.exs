@@ -24,6 +24,8 @@ config :ex4pm, Ex4pmWeb.Endpoint,
 if Mix.env() == :test do
   config :logger, level: :warning
 
+  config :ex4pm, :planner_dirs, [System.tmp_dir!()]
+
   config :ex4pm, Ex4pmRuntime.Endpoint,
     http: [ip: {127, 0, 0, 1}, port: 4002],
     server: false

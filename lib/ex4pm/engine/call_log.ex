@@ -27,7 +27,7 @@ defmodule Ex4pm.Engine.CallLog do
 
   @registry Ex4pm.Engine.CallLog.Registry
   @table :ex4pm_engine_call_log
-  @cap 1000
+  @cap 10_000
   @schema "ocel2.0/engine-call-log.v1"
 
   # ---- public API -----------------------------------------------------
@@ -72,11 +72,21 @@ defmodule Ex4pm.Engine.CallLog do
     end
   end
 
-  @doc "Buffered OCEL envelopes, oldest first (ring buffer, last #{@cap})."
+  @doc "Buffered OCEL envelopes, oldest first (ring buffer, last `cap/0`, default 10_000)."
   def events do
     case :ets.whereis(@table) do
-      :undefined -> []
-      _ -> @table |> :ets.tab2list() |> Enum.sort() |> Enum.map(&elem(&1, 1))
+      :undefined ->
+        []
+
+      _ ->
+        # Newest-first traversal of the ordered_set over integer keys only (skips `:note`),
+        # bounded at cap rows, then reversed to oldest-first.
+        ms = [{{:"$1", :"$2"}, [{:is_integer, :"$1"}], [:"$2"]}]
+
+        case :ets.select_reverse(@table, ms, cap()) do
+          {rows, _cont} -> Enum.reverse(rows)
+          :"$end_of_table" -> []
+        end
     end
   rescue
     ArgumentError -> []
@@ -209,7 +219,7 @@ defmodule Ex4pm.Engine.CallLog do
   defp store(envelope) do
     key = envelope["sequence"]
     :ets.insert(@table, {key, envelope})
-    if :ets.info(@table, :size) > @cap + 1, do: GenServer.cast(__MODULE__, :trim)
+    if :ets.info(@table, :size) > cap() + 1, do: GenServer.cast(__MODULE__, :trim)
   end
 
   defp maybe_ingest(opts, envelope) do
@@ -269,16 +279,51 @@ defmodule Ex4pm.Engine.CallLog do
   end
 
   @impl true
+  def handle_call(:trim, _from, state) do
+    trim()
+    {:reply, :ok, state}
+  end
+
+  @impl true
   def handle_cast(:trim, state) do
     trim()
     {:noreply, state}
   end
 
+  # Integer keys sort before the `:note` atom key in an ordered_set, so the oldest
+  # envelope is always `:ets.first/1` while it is an integer.
   defp trim do
-    keys = for {k, _} when is_integer(k) <- :ets.tab2list(@table), do: k
-    excess = length(keys) - @cap
+    cap = cap()
+    rows = :ets.info(@table, :size) - if(:ets.member(@table, :note), do: 1, else: 0)
+    drop_oldest(rows - cap)
+  end
 
-    if excess > 0,
-      do: keys |> Enum.sort() |> Enum.take(excess) |> Enum.each(&:ets.delete(@table, &1))
+  defp drop_oldest(n) when n > 0 do
+    case :ets.first(@table) do
+      k when is_integer(k) ->
+        :ets.delete(@table, k)
+        drop_oldest(n - 1)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp drop_oldest(_), do: :ok
+
+  @doc "Row cap (app env `:call_log_cap`, default 10_000)."
+  @spec cap() :: pos_integer()
+  def cap do
+    case Application.get_env(:ex4pm, :call_log_cap, @cap) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> @cap
+    end
+  end
+
+  @doc false
+  # Synchronous trim for deterministic observation of the cap.
+  def trim_now do
+    ensure_started()
+    GenServer.call(__MODULE__, :trim)
   end
 end
