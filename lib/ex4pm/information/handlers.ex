@@ -6,11 +6,10 @@ defmodule Ex4pm.Information.Handlers do
   ex4pm/Ash APIs. It deliberately has no generic apply/module dispatch path.
   """
 
+  alias Ex4pm.Core.BoundedFile
   alias Ex4pm.Information.{AshCatalog, Interop, Protocol}
   alias Ex4pm.Information.Registry.Admitted
   alias Ex4pm.Refusal
-
-  @max_file_bytes 67_108_864
 
   # Closed, compile-time engine/operation tables. External strings are only ever
   # looked up here; they are never converted into atoms or modules.
@@ -185,7 +184,7 @@ defmodule Ex4pm.Information.Handlers do
   end
 
   def execute(:process_discover_file, %Admitted{input: input, options: options}) do
-    with {:ok, bytes} <- read_bounded_file(input["path"]),
+    with {:ok, bytes} <- BoundedFile.read(input["path"]),
          {:ok, subject} <- decode_json_file(bytes, input["path"]),
          {:ok, opts} <- analysis_options(input, options, :discover),
          {:ok, run} <- Ex4pm.discover(subject, opts) do
@@ -203,7 +202,7 @@ defmodule Ex4pm.Information.Handlers do
   end
 
   def execute(:process_discover_xes_file, %Admitted{input: input, options: options}) do
-    with {:ok, bytes} <- read_bounded_file(input["path"]),
+    with {:ok, bytes} <- BoundedFile.read(input["path"]),
          {:ok, log} <- Ex4pm.ingest_xes(bytes),
          {:ok, opts} <-
            analysis_options(%{"object_type" => input["case_object_type"]}, options, :discover),
@@ -363,44 +362,6 @@ defmodule Ex4pm.Information.Handlers do
     {:error,
      Refusal.new(:unknown_operation, "engine candidate operation is not admitted",
        details: %{operation: other, admitted: ~w(discover conform simulate optimize plan)}
-     )}
-  end
-
-  defp read_bounded_file(path) when is_binary(path) do
-    expanded = Path.expand(path)
-
-    with {:ok, stat} <- File.lstat(expanded),
-         :ok <- regular_file(stat, expanded),
-         :ok <- bounded_file(stat, expanded),
-         {:ok, bytes} <- File.read(expanded) do
-      {:ok, bytes}
-    else
-      {:error, %Refusal{} = refusal} ->
-        {:error, refusal}
-
-      {:error, reason} ->
-        {:error,
-         Refusal.new(:file_read_failed, "file could not be read",
-           details: %{path: expanded, reason: inspect(reason)}
-         )}
-    end
-  end
-
-  defp regular_file(%File.Stat{type: :regular}, _path), do: :ok
-
-  defp regular_file(%File.Stat{type: type}, path) do
-    {:error,
-     Refusal.new(:non_regular_file_refused, "interop file source must be a regular file",
-       details: %{path: path, type: type}
-     )}
-  end
-
-  defp bounded_file(%File.Stat{size: size}, _path) when size <= @max_file_bytes, do: :ok
-
-  defp bounded_file(%File.Stat{size: size}, path) do
-    {:error,
-     Refusal.new(:file_too_large, "interop file exceeds the admitted byte bound",
-       details: %{path: path, bytes: size, maximum: @max_file_bytes}
      )}
   end
 

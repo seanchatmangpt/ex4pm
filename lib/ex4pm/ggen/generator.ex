@@ -19,13 +19,24 @@ defmodule Ex4pm.Ggen.Generator do
 
   @doc """
   Renders one generation unit and writes the result to `dest_path` (defaults to the
-  unit's own `:out`). Returns `{:ok, content}` or `{:error, reason}`.
+  unit's own `:out`). The template, ontology, every query and the destination must
+  resolve inside `opts[:root]`; reads use the resolved paths
+  (default: the current working directory); otherwise
+  `{:error, {:path_outside_roots, path}}` is returned and nothing is evaluated or written.
+  Returns `{:ok, content}` or `{:error, reason}`.
   """
-  @spec render(unit(), Path.t() | nil) :: {:ok, String.t()} | {:error, term()}
-  def render(unit, dest_path \\ nil) do
-    with {:ok, ontology} <- File.read(unit.ontology),
-         {:ok, queries} <- read_queries(unit.queries),
-         {:ok, template} <- File.read(unit.template) do
+  @spec render(unit(), Path.t() | nil, keyword()) :: {:ok, String.t()} | {:error, term()}
+  def render(unit, dest_path \\ nil, opts \\ []) do
+    root = Keyword.get(opts, :root) || File.cwd!()
+    dest = dest_path || unit.out
+
+    with {:ok, template_path} <- Ex4pm.PathConfinement.confine(unit.template, root),
+         {:ok, dest} <- Ex4pm.PathConfinement.confine(dest, root),
+         {:ok, ontology_path} <- Ex4pm.PathConfinement.confine(unit.ontology, root),
+         {:ok, query_paths} <- confine_queries(unit.queries, root),
+         {:ok, ontology} <- File.read(ontology_path),
+         {:ok, queries} <- read_queries(query_paths),
+         {:ok, template} <- File.read(template_path) do
       assigns = [
         ontology_source: unit.ontology,
         ontology_hash: sha256(ontology),
@@ -36,11 +47,19 @@ defmodule Ex4pm.Ggen.Generator do
       ]
 
       content = EEx.eval_string(template, assigns: assigns, trim: true)
-      dest = dest_path || unit.out
       File.mkdir_p!(Path.dirname(dest))
       File.write!(dest, content)
       {:ok, content}
     end
+  end
+
+  defp confine_queries(queries, root) do
+    Enum.reduce_while(queries, {:ok, %{}}, fn {name, path}, {:ok, acc} ->
+      case Ex4pm.PathConfinement.confine(path, root) do
+        {:ok, resolved} -> {:cont, {:ok, Map.put(acc, name, resolved)}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
   end
 
   defp read_queries(queries) do

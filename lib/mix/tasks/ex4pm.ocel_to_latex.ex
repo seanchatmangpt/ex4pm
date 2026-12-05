@@ -33,9 +33,20 @@ defmodule Mix.Tasks.Ex4pm.OcelToLatex do
       Keyword.get(opts, :output, "docs/thesis/chapters/generated_ocel_benchmark_tables.tex")
 
     Mix.shell().info("==> Ingesting IEEE OCEL 2.0 log: #{input_path}")
-    {:ok, content} = Ex4pmEngine.OcelToLatex.export_latex(input_path, output: output_path)
 
-    Mix.shell().info("==> Successfully generated LaTeX tables at: #{output_path}")
-    Mix.shell().info("==> Output byte size: #{byte_size(content)} bytes")
+    case Ex4pmEngine.OcelToLatex.export_latex(input_path, output: output_path) do
+      {:ok, content} ->
+        Mix.shell().info("==> Successfully generated LaTeX tables at: #{output_path}")
+        Mix.shell().info("==> Output byte size: #{byte_size(content)} bytes")
+
+      {:error, {:path_outside_roots, path}} ->
+        Mix.raise("ex4pm.ocel_to_latex: path outside project root refused: #{path}")
+
+      {:error, {:write_failed, reason}} ->
+        Mix.raise("ex4pm.ocel_to_latex: write failed: #{inspect(reason)}")
+
+      {:error, reason} ->
+        Mix.raise("ex4pm.ocel_to_latex failed: #{inspect(reason)}")
+    end
   end
 end

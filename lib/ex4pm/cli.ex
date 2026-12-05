@@ -101,11 +101,23 @@ defmodule Ex4pm.CLI do
   end
 
   defp ferroplan_plan(domain_path, problem_path) do
-    with {:ok, domain} <- File.read(domain_path),
-         {:ok, problem} <- File.read(problem_path) do
+    with {:ok, domain} <- read_confined(domain_path),
+         {:ok, problem} <- read_confined(problem_path) do
       ferroplan_json(:plan, %{domain: domain, problem: problem})
     else
       {:error, reason} -> fail("ex4pm ferroplan plan refused/failed", reason)
+    end
+  end
+
+  @doc """
+  Reads a CLI-supplied path only when it resolves inside `root` (default: the current
+  working directory), via `Ex4pm.PathConfinement` and `Ex4pm.Core.BoundedFile`.
+  `..` escapes and escaping symlinks return `{:error, {:path_outside_roots, path}}`.
+  """
+  @spec read_confined(Path.t(), Path.t()) :: {:ok, binary()} | {:error, term()}
+  def read_confined(path, root \\ File.cwd!()) do
+    with {:ok, resolved} <- Ex4pm.PathConfinement.confine(path, root) do
+      Ex4pm.Core.BoundedFile.read(resolved)
     end
   end
 
@@ -153,7 +165,7 @@ defmodule Ex4pm.CLI do
   end
 
   defp discover_json(path, opts) do
-    with {:ok, bytes} <- File.read(path),
+    with {:ok, bytes} <- read_confined(path),
          {:ok, raw} <- Jason.decode(bytes),
          {:ok, run} <- Ex4pm.discover(raw, opts) do
       print_run(run)
@@ -163,7 +175,7 @@ defmodule Ex4pm.CLI do
   end
 
   defp discover_xes(path, opts) do
-    with {:ok, bytes} <- File.read(path),
+    with {:ok, bytes} <- read_confined(path),
          {:ok, log} <- Ex4pm.ingest_xes(bytes, opts),
          {:ok, run} <-
            Ex4pm.discover(log, object_type: Keyword.get(opts, :case_object_type, "Case")) do

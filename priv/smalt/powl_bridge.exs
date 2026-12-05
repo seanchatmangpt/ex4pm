@@ -14,10 +14,31 @@
 alias Ex4pm.EventLog
 
 defmodule SmaltBridge do
+  @max_bytes 256 * 1024 * 1024
+
+  @doc "Size-checked, non-raising JSON read: {:ok, term} | {:error, typed reason}."
+  def read_json(path) do
+    max = Application.get_env(:ex4pm, :input_caps, []) |> Keyword.get(:max_bytes, @max_bytes)
+
+    with {:stat, {:ok, %File.Stat{size: size}}} <- {:stat, File.stat(path)},
+         {:size, true} <- {:size, size <= max},
+         {:read, {:ok, bin}} <- {:read, File.read(path)},
+         {:decode, {:ok, term}} <- {:decode, Jason.decode(bin)} do
+      {:ok, term}
+    else
+      {:stat, {:error, reason}} -> {:error, {:file_unreadable, path, reason}}
+      {:size, false} -> {:error, {:input_too_large, path, max}}
+      {:read, {:error, reason}} -> {:error, {:file_unreadable, path, reason}}
+      {:decode, {:error, _}} -> {:error, {:invalid_json, path}}
+    end
+  end
+
   def ingest(path) do
-    case path |> File.read!() |> Jason.decode!() |> Ex4pm.ingest() do
-      {:ok, %EventLog{} = log} -> {:ok, log}
-      {:error, refusal} -> {:error, Map.get(refusal, :code) || inspect(refusal)}
+    with {:ok, json} <- read_json(path) do
+      case Ex4pm.ingest(json) do
+        {:ok, %EventLog{} = log} -> {:ok, log}
+        {:error, refusal} -> {:error, Map.get(refusal, :code) || inspect(refusal)}
+      end
     end
   end
 
@@ -30,7 +51,11 @@ defmodule SmaltBridge do
       case Ex4pm.OCEL.flatten(log, t) do
         {:ok, traces} ->
           acts =
-            traces |> Map.values() |> List.flatten() |> Enum.map(& &1.activity) |> Enum.frequencies()
+            traces
+            |> Map.values()
+            |> List.flatten()
+            |> Enum.map(& &1.activity)
+            |> Enum.frequencies()
 
           {t, %{traces: map_size(traces), activity_frequencies: acts}}
 
@@ -50,8 +75,10 @@ defmodule SmaltBridge do
       "starts" => Map.new(dfg.starts, fn {k, v} -> {to_string(k), v} end),
       "ends" => Map.new(dfg.ends, fn {k, v} -> {to_string(k), v} end),
       "edges" =>
-        for({{a, b}, meta} <- Enum.sort_by(dfg.edges, fn {{a, b}, _} -> {a, b} end), do:
-              %{"from" => a, "to" => b} |> Map.merge(atomic(meta)))
+        for(
+          {{a, b}, meta} <- Enum.sort_by(dfg.edges, fn {{a, b}, _} -> {a, b} end),
+          do: %{"from" => a, "to" => b} |> Map.merge(atomic(meta))
+        )
     }
   end
 
@@ -68,12 +95,22 @@ defmodule SmaltBridge do
       ends: Map.new(json["ends"] || %{}, fn {k, v} -> {k, v} end),
       edges:
         Map.new(json["edges"], fn e ->
-          {{e["from"], e["to"]}, %{count: e["count"], average_duration_ms: e["average_duration_ms"]}}
+          {{e["from"], e["to"]},
+           %{count: e["count"], average_duration_ms: e["average_duration_ms"]}}
         end)
     }
   end
 
-  def run_standing({:ok, %Ex4pm.Run{} = run}), do: %{standing: run.standing, receipt_hash: run.subject_hash}
+  @doc "decode_model/1 that maps a malformed model shape to a typed error instead of raising."
+  def safe_decode_model(json) do
+    {:ok, decode_model(json)}
+  rescue
+    _ -> {:error, :invalid_model}
+  end
+
+  def run_standing({:ok, %Ex4pm.Run{} = run}),
+    do: %{standing: run.standing, receipt_hash: run.subject_hash}
+
   def run_standing({:error, refusal}), do: %{standing: :refused, code: Map.get(refusal, :code)}
 end
 
@@ -95,7 +132,10 @@ case System.argv() do
           }
 
           File.write!(out_path, Jason.encode!(out, pretty: true))
-          IO.puts("discover ok: #{map_size(traces)} traces for #{object_type}, standing=#{run.standing}")
+
+          IO.puts(
+            "discover ok: #{map_size(traces)} traces for #{object_type}, standing=#{run.standing}"
+          )
 
         {:error, refusal} ->
           out = %{"error" => "discover refused", "code" => Map.get(refusal, :code)}
@@ -112,8 +152,8 @@ case System.argv() do
 
   ["conform", in_path, model_path, out_path, object_type] ->
     with {:ok, log} <- SmaltBridge.ingest(in_path),
-         {:ok, model} <-
-           model_path |> File.read!() |> Jason.decode!() |> SmaltBridge.decode_model() |> then(&{:ok, &1}) do
+         {:ok, model_json} <- SmaltBridge.read_json(model_path),
+         {:ok, model} <- SmaltBridge.safe_decode_model(model_json) do
       case Ex4pm.conform(log, model, object_type: object_type) do
         {:ok, %Ex4pm.Run{} = run} ->
           report = run.value
@@ -134,7 +174,11 @@ case System.argv() do
           IO.puts("conform ok: fitness=#{Map.get(report, :fitness)} standing=#{run.standing}")
 
         {:error, refusal} ->
-          File.write!(out_path, Jason.encode!(%{"error" => "conform refused", "code" => Map.get(refusal, :code)}))
+          File.write!(
+            out_path,
+            Jason.encode!(%{"error" => "conform refused", "code" => Map.get(refusal, :code)})
+          )
+
           IO.puts("conform REFUSED: #{Map.get(refusal, :code)}")
           System.halt(1)
       end
@@ -146,7 +190,10 @@ case System.argv() do
     end
 
   other ->
-    IO.puts("usage: powl_bridge.exs discover|conform <in.json> [<model.json>] <out.json> <object_type>")
+    IO.puts(
+      "usage: powl_bridge.exs discover|conform <in.json> [<model.json>] <out.json> <object_type>"
+    )
+
     IO.inspect(other)
     System.halt(2)
 end

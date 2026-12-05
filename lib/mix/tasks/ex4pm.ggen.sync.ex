@@ -84,7 +84,9 @@ defmodule Mix.Tasks.Ex4pm.Ggen.Sync do
       |> filter_units(only_unit)
 
     if units == [] do
-      Mix.shell().info("mix ex4pm.ggen.sync: no generation units to run (manifest empty or --unit matched nothing).")
+      Mix.shell().info(
+        "mix ex4pm.ggen.sync: no generation units to run (manifest empty or --unit matched nothing)."
+      )
     else
       Enum.each(units, &sync_unit!/1)
 
@@ -108,9 +110,16 @@ defmodule Mix.Tasks.Ex4pm.Ggen.Sync do
     end
 
     case Jason.decode(File.read!(path)) do
-      {:ok, units} when is_list(units) -> units
-      {:ok, _other} -> Mix.raise("mix ex4pm.ggen.sync: manifest at #{path} must be a JSON array")
-      {:error, reason} -> Mix.raise("mix ex4pm.ggen.sync: manifest at #{path} is not valid JSON: #{inspect(reason)}")
+      {:ok, units} when is_list(units) ->
+        units
+
+      {:ok, _other} ->
+        Mix.raise("mix ex4pm.ggen.sync: manifest at #{path} must be a JSON array")
+
+      {:error, reason} ->
+        Mix.raise(
+          "mix ex4pm.ggen.sync: manifest at #{path} is not valid JSON: #{inspect(reason)}"
+        )
     end
   end
 
@@ -185,9 +194,15 @@ defmodule Mix.Tasks.Ex4pm.Ggen.Sync do
           actual = if File.exists?(path), do: sha256(File.read!(path))
 
           cond do
-            expected == nil -> {:error, "vendored input #{path} is not listed in #{lock_path}"}
-            actual != expected -> {:error, "vendored input #{path} sha256 #{actual || "MISSING"} != locked #{expected} (#{lock_path}); re-run priv/ggen/vendor/sync.sh"}
-            true -> nil
+            expected == nil ->
+              {:error, "vendored input #{path} is not listed in #{lock_path}"}
+
+            actual != expected ->
+              {:error,
+               "vendored input #{path} sha256 #{actual || "MISSING"} != locked #{expected} (#{lock_path}); re-run priv/ggen/vendor/sync.sh"}
+
+            true ->
+              nil
           end
         end)
     end
@@ -212,17 +227,29 @@ defmodule Mix.Tasks.Ex4pm.Ggen.Sync do
   # Runs each gate in-process against the merged graph; any row refuses.
   defp run_gates(%{"gates" => gates} = unit, ontology) when gates != [] do
     Mix.Task.run("app.start")
-    graph = GgenIgniter.Ontology.load!(ontology)
+    # ggen_igniter is an optional manufacturing-time dependency: resolve it at runtime so this
+    # task compiles warning-free in consumers that do not carry it at ex4pm compile time.
+    ontology_mod = Module.concat(GgenIgniter, Ontology)
+    query_mod = Module.concat(GgenIgniter, Query)
+
+    unless Code.ensure_loaded?(ontology_mod) and Code.ensure_loaded?(query_mod) do
+      Mix.raise("mix ex4pm.ggen.sync: gates require :ggen_igniter (GgenIgniter.Ontology/Query)")
+    end
+
+    graph = ontology_mod.load!(ontology)
 
     failures =
       Enum.flat_map(gates, fn gate ->
-        rows = GgenIgniter.Query.Oxigraph.run(graph, File.read!(gate))
+        rows = query_mod.run(graph, File.read!(gate))
         if rows == [], do: [], else: [{gate, rows}]
       end)
 
     case failures do
       [] ->
-        Mix.shell().info("mix ex4pm.ggen.sync: unit #{unit["name"]}: #{length(gates)} gate(s) clean (zero rows).")
+        Mix.shell().info(
+          "mix ex4pm.ggen.sync: unit #{unit["name"]}: #{length(gates)} gate(s) clean (zero rows)."
+        )
+
         :ok
 
       _ ->
@@ -237,7 +264,9 @@ defmodule Mix.Tasks.Ex4pm.Ggen.Sync do
 
   defp run_gates(_unit, _ontology), do: :ok
 
-  defp sync_unit!(%{"name" => name, "ontology" => _ontology, "template" => template, "out" => out} = unit) do
+  defp sync_unit!(
+         %{"name" => name, "ontology" => _ontology, "template" => template, "out" => out} = unit
+       ) do
     {ontology, cleanup} =
       with {:ok, effective, cleanup} <- prepare_ontology(unit),
            :ok <- run_gates_or_cleanup(unit, effective, cleanup) do
@@ -254,7 +283,9 @@ defmodule Mix.Tasks.Ex4pm.Ggen.Sync do
       |> Map.get("query_bindings", %{})
       |> Enum.flat_map(fn {k, v} -> ["--query", "#{k}=#{v}"] end)
 
-    cmd_args = ["ggen_igniter.sync", "--ontology", ontology] ++ query_args ++ ["--template", template, "--out", out]
+    cmd_args =
+      ["ggen_igniter.sync", "--ontology", ontology] ++
+        query_args ++ ["--template", template, "--out", out]
 
     Mix.shell().info("mix ex4pm.ggen.sync: unit #{name} -> mix #{Enum.join(cmd_args, " ")}")
 

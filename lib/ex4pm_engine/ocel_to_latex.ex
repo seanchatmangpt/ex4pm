@@ -15,71 +15,50 @@ defmodule Ex4pmEngine.OcelToLatex do
 
   alias Ex4pmEngine.StochasticProfiler
 
-  @fallback_profile %{
-    total_events: 647_238,
-    elapsed_ms: 984,
-    throughput_events_sec: 657_762.2,
-    unique_activities: 136,
-    unique_objects: 58,
-    shannon_entropy_bits: 4.7764,
-    duration_lognormal_fit: %{
-      mu: 0.3908,
-      sigma: 1.0533,
-      mean_ms: 7.87,
-      p50_ms: 0,
-      p90_ms: 3,
-      p99_ms: 185,
-      max_ms: 6215
-    },
-    top_activities: %{
-      "capability_liveness_receipt.ingest" => 228_447,
-      "capability_liveness_receipt.read" => 51_308,
-      "org.create" => 33_907,
-      "org.read" => 20_346,
-      "account.read" => 19_463,
-      "version.create" => 17_891,
-      "event_log.create" => 14_015,
-      "account.open" => 9_314,
-      "subscription.create" => 8_409,
-      "subscription.read" => 8_253
-    },
-    stochastic_transition_matrix: %{
-      "capability_liveness_receipt.ingest" => %{"capability_liveness_receipt.read" => 0.6231},
-      "org.create" => %{"account.open" => 0.4102, "subscription.create" => 0.3411}
-    },
-    top_transitions: [
-      {"capability_liveness_receipt.ingest", "capability_liveness_receipt.read", 142_304},
-      {"org.create", "account.open", 9_314},
-      {"account.open", "subscription.create", 8_409}
-    ],
-    variant_pareto: [
-      {"capability_liveness_receipt.ingest", 228_447, 35.3},
-      {"capability_liveness_receipt.read", 51_308, 43.2},
-      {"org.create", 33_907, 48.4},
-      {"org.read", 20_346, 51.5},
-      {"account.read", 19_463, 54.5}
-    ]
-  }
+  @doc """
+  Generates a complete LaTeX document snippet containing all benchmark tables from an OCEL NDJSON log.
 
-  @doc "Generates a complete LaTeX document snippet containing all benchmark tables from an OCEL NDJSON log."
+  Returns `{:error, {:input_missing, path}}` when the input is not a regular file;
+  nothing is written in that case.
+  """
   def export_latex(ocel_path, opts \\ []) do
     output_path = Keyword.get(opts, :output, "generated_ocel_benchmark_tables.tex")
 
-    profile =
-      if File.exists?(ocel_path) do
-        StochasticProfiler.profile(ocel_path)
-      else
-        @fallback_profile
-      end
+    root = Keyword.get(opts, :root, File.cwd!())
 
-    latex_content = format_latex_tables(profile)
-
-    if output_path do
-      File.mkdir_p!(Path.dirname(output_path))
-      File.write!(output_path, latex_content)
+    with {:ok, input} <- Ex4pm.PathConfinement.confine(ocel_path, root),
+         {:ok, profile} <- load_profile(input) do
+      write_confined(output_path, format_latex_tables(profile), root)
     end
+  end
 
-    {:ok, latex_content}
+  defp load_profile(input) do
+    if File.regular?(input) do
+      case StochasticProfiler.profile(input) do
+        {:error, _} = error -> error
+        profile when is_map(profile) -> {:ok, profile}
+      end
+    else
+      {:error, {:input_missing, input}}
+    end
+  end
+
+  defp write_confined(nil, content, _root), do: {:ok, content}
+  defp write_confined(false, content, _root), do: {:ok, content}
+
+  defp write_confined(output_path, content, root) do
+    case Ex4pm.PathConfinement.confine(output_path, root) do
+      {:ok, resolved} ->
+        with :ok <- File.mkdir_p(Path.dirname(resolved)),
+             :ok <- File.write(resolved, content) do
+          {:ok, content}
+        else
+          {:error, reason} -> {:error, {:write_failed, reason}}
+        end
+
+      {:error, _} = error ->
+        error
+    end
   end
 
   defp format_latex_tables(p) do

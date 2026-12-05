@@ -582,8 +582,10 @@ defmodule Ex4pm do
           {host.admitted, host.refusal}
 
         true ->
-          case Admission.admit(File.read!(path), expected_sha256: pin) do
-            {:ok, _} -> {true, nil}
+          with {:ok, bytes} <- Ex4pm.Core.BoundedFile.read(path),
+               {:ok, _} <- Admission.admit(bytes, expected_sha256: pin) do
+            {true, nil}
+          else
             {:error, %Refusal{} = r} -> {false, r}
           end
       end

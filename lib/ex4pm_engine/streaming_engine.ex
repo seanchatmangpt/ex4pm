@@ -7,8 +7,24 @@ defmodule Ex4pmEngine.StreamingEngine do
   schedulers, and binary-stream decoders to achieve >50,000 events/second.
   """
 
-  @doc "Streams and analyzes an entire production OCEL NDJSON log file."
+  alias Ex4pmEngine.InputCaps
+
+  @doc """
+  Streams and analyzes an entire production OCEL NDJSON log file.
+
+  Inputs are capped (see `Ex4pmEngine.InputCaps`; override with `:input_caps`).
+  Returns `{:error, {:input_too_large, details}}` or `{:error, {:too_many_keys, table}}`
+  on a breach. Tables stay `:public` because the parallel chunk workers write to them.
+  """
   def process_file(path, opts \\ []) do
+    caps = InputCaps.resolve(Keyword.get(opts, :input_caps, []))
+
+    with :ok <- InputCaps.check_file(path, caps) do
+      do_process_file(path, opts, caps)
+    end
+  end
+
+  defp do_process_file(path, opts, caps) do
     chunk_size = Keyword.get(opts, :chunk_size, 5000)
     max_concurrency = Keyword.get(opts, :max_concurrency, System.schedulers_online() * 2)
 
@@ -21,50 +37,90 @@ defmodule Ex4pmEngine.StreamingEngine do
 
     t_start = System.monotonic_time(:millisecond)
 
-    total_events =
-      path
-      |> File.stream!(read_ahead: 1024 * 1024)
-      |> Stream.map(&String.trim/1)
-      |> Stream.reject(&(&1 == ""))
-      |> Stream.chunk_every(chunk_size)
-      |> Task.async_stream(
-        fn lines ->
-          tables = {activities_table, objects_table, durations_table}
+    result =
+      InputCaps.guard(fn ->
+        path
+        |> File.stream!(read_ahead: 1024 * 1024)
+        |> InputCaps.limit_lines(caps)
+        |> Stream.map(&String.trim/1)
+        |> Stream.reject(&(&1 == ""))
+        |> Stream.chunk_every(chunk_size)
+        |> Task.async_stream(
+          fn lines ->
+            InputCaps.guard(fn ->
+              count_lines(lines, {activities_table, objects_table, durations_table}, caps)
+            end)
+          end,
+          max_concurrency: max_concurrency,
+          ordered: false,
+          timeout: :infinity
+        )
+        |> Enum.reduce_while(0, fn
+          {:ok, {:error, _} = err}, _acc -> {:halt, err}
+          {:ok, count}, acc -> {:cont, acc + count}
+        end)
+      end)
 
-          Enum.reduce(lines, 0, fn line, acc ->
-            case decode_line(line) do
-              {:ok, %{"ocel:activity" => act} = json} ->
-                acc +
-                  record(
-                    tables,
-                    act,
-                    json["ocel:omap"] || [],
-                    (json["ocel:vmap"] || %{})["duration_ms"]
-                  )
+    case result do
+      {:error, _} = err ->
+        Enum.each(
+          [activities_table, transitions_table, objects_table, durations_table],
+          &:ets.delete/1
+        )
 
-              {:ok, %{"ocel:events" => events}} when is_list(events) ->
-                # OCEL 2.0 envelope: one JSON document carrying a list of events.
-                Enum.reduce(events, acc, fn event, inner ->
-                  act = event["type"]
-                  objects = for %{"objectId" => oid} <- event["relationships"] || [], do: oid
-                  duration = (event["attributes"] || %{})["duration_ms"]
+        err
 
-                  if is_binary(act),
-                    do: inner + record(tables, act, objects, duration),
-                    else: inner
-                end)
+      total_events ->
+        summarize(
+          total_events,
+          t_start,
+          activities_table,
+          transitions_table,
+          objects_table,
+          durations_table
+        )
+    end
+  end
 
-              _ ->
-                acc
-            end
+  defp count_lines(lines, tables, caps) do
+    Enum.reduce(lines, 0, fn line, acc ->
+      case decode_line(line) do
+        {:ok, %{"ocel:activity" => act} = json} ->
+          acc +
+            record(
+              tables,
+              caps,
+              act,
+              json["ocel:omap"] || [],
+              (json["ocel:vmap"] || %{})["duration_ms"]
+            )
+
+        {:ok, %{"ocel:events" => events}} when is_list(events) ->
+          # OCEL 2.0 envelope: one JSON document carrying a list of events.
+          Enum.reduce(events, acc, fn event, inner ->
+            act = event["type"]
+            objects = for %{"objectId" => oid} <- event["relationships"] || [], do: oid
+            duration = (event["attributes"] || %{})["duration_ms"]
+
+            if is_binary(act),
+              do: inner + record(tables, caps, act, objects, duration),
+              else: inner
           end)
-        end,
-        max_concurrency: max_concurrency,
-        ordered: false,
-        timeout: :infinity
-      )
-      |> Enum.reduce(0, fn {:ok, count}, acc -> acc + count end)
 
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp summarize(
+         total_events,
+         t_start,
+         activities_table,
+         transitions_table,
+         objects_table,
+         durations_table
+       ) do
     elapsed_ms = System.monotonic_time(:millisecond) - t_start
     throughput = Float.round(total_events / max(1, elapsed_ms / 1000), 2)
 
@@ -113,13 +169,22 @@ defmodule Ex4pmEngine.StreamingEngine do
     }
   end
 
-  defp record({activities_table, objects_table, durations_table}, act, objects, duration) do
+  defp record(
+         {activities_table, objects_table, durations_table},
+         %{max_distinct_keys: max_keys},
+         act,
+         objects,
+         duration
+       ) do
+    InputCaps.ensure_room(activities_table, act, max_keys, :activities)
     :ets.update_counter(activities_table, act, {2, 1}, {act, 0})
 
     Enum.each(objects, fn obj ->
+      InputCaps.ensure_room(objects_table, obj, max_keys, :objects)
       :ets.update_counter(objects_table, obj, {2, 1}, {obj, 0})
     end)
 
+    # durations is an unkeyed duplicate_bag; its growth is bounded by max_lines.
     if duration, do: :ets.insert(durations_table, {act, duration})
     1
   end

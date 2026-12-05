@@ -10,8 +10,24 @@ defmodule Ex4pmEngine.StochasticProfiler do
   - Log-normal parameter estimation (mu, sigma) and variance for duration distributions.
   """
 
-  @doc "Streams and computes complete stochastic profile over an NDJSON event log."
+  alias Ex4pmEngine.InputCaps
+
+  @doc """
+  Streams and computes complete stochastic profile over an NDJSON event log.
+
+  Inputs are capped (see `Ex4pmEngine.InputCaps`; override with `:input_caps`);
+  returns `{:error, {:input_too_large, _}}` / `{:error, {:too_many_keys, table}}` on breach.
+  Tables stay `:public` because the parallel chunk workers write to them.
+  """
   def profile(path, opts \\ []) do
+    caps = InputCaps.resolve(Keyword.get(opts, :input_caps, []))
+
+    with :ok <- InputCaps.check_file(path, caps) do
+      do_profile(path, opts, caps)
+    end
+  end
+
+  defp do_profile(path, opts, caps) do
     chunk_size = Keyword.get(opts, :chunk_size, 5000)
 
     activities_tab = :ets.new(:stoch_act, [:set, :public, {:write_concurrency, true}])
@@ -23,46 +39,88 @@ defmodule Ex4pmEngine.StochasticProfiler do
 
     t_start = System.monotonic_time(:millisecond)
 
-    total_events =
-      path
-      |> File.stream!(read_ahead: 1024 * 1024)
-      |> Stream.map(&String.trim/1)
-      |> Stream.reject(&(&1 == ""))
-      |> Stream.chunk_every(chunk_size)
-      |> Task.async_stream(
-        fn lines ->
-          # Track per-case trace sequences to compute transition pairs
-          case_sequences = %{}
-          tabs = {activities_tab, objects_tab, durations_tab, transitions_tab}
+    max_keys = caps.max_distinct_keys
 
-          {count, case_seq} =
-            Enum.reduce(lines, {0, case_sequences}, fn line, {acc, cs_acc} ->
-              case decode_line(line) do
-                {:ok, json} when is_map(json) ->
-                  json
-                  |> events_from()
-                  |> Enum.reduce({acc, cs_acc}, fn ev, {n, cs} ->
-                    record_event(ev, cs, n, tabs)
-                  end)
+    result =
+      InputCaps.guard(fn ->
+        path
+        |> File.stream!(read_ahead: 1024 * 1024)
+        |> InputCaps.limit_lines(caps)
+        |> Stream.map(&String.trim/1)
+        |> Stream.reject(&(&1 == ""))
+        |> Stream.chunk_every(chunk_size)
+        |> Task.async_stream(
+          fn lines ->
+            InputCaps.guard(fn ->
+              # Track per-case trace sequences to compute transition pairs
+              case_sequences = %{}
+              tabs = {activities_tab, objects_tab, durations_tab, transitions_tab, max_keys}
 
-                _ ->
-                  {acc, cs_acc}
-              end
+              {count, case_seq} =
+                Enum.reduce(lines, {0, case_sequences}, fn line, {acc, cs_acc} ->
+                  case decode_line(line) do
+                    {:ok, json} when is_map(json) ->
+                      json
+                      |> events_from()
+                      |> Enum.reduce({acc, cs_acc}, fn ev, {n, cs} ->
+                        record_event(ev, cs, n, tabs)
+                      end)
+
+                    _ ->
+                      {acc, cs_acc}
+                  end
+                end)
+
+              # Flush final case sequences into traces table for variant analysis
+              Enum.each(case_seq, fn {case_id, last_act} ->
+                InputCaps.ensure_room(traces_tab, case_id, max_keys, :traces)
+                :ets.insert(traces_tab, {case_id, last_act})
+              end)
+
+              count
             end)
+          end,
+          max_concurrency: System.schedulers_online() * 2,
+          ordered: false,
+          timeout: :infinity
+        )
+        |> Enum.reduce_while(0, fn
+          {:ok, {:error, _} = err}, _acc -> {:halt, err}
+          {:ok, c}, acc -> {:cont, acc + c}
+        end)
+      end)
 
-          # Flush final case sequences into traces table for variant analysis
-          Enum.each(case_seq, fn {case_id, last_act} ->
-            :ets.insert(traces_tab, {case_id, last_act})
-          end)
+    case result do
+      {:error, _} = err ->
+        Enum.each(
+          [activities_tab, transitions_tab, durations_tab, objects_tab, traces_tab],
+          &:ets.delete/1
+        )
 
-          count
-        end,
-        max_concurrency: System.schedulers_online() * 2,
-        ordered: false,
-        timeout: :infinity
-      )
-      |> Enum.reduce(0, fn {:ok, c}, acc -> acc + c end)
+        err
 
+      total_events ->
+        build_profile(
+          total_events,
+          t_start,
+          activities_tab,
+          transitions_tab,
+          durations_tab,
+          objects_tab,
+          traces_tab
+        )
+    end
+  end
+
+  defp build_profile(
+         total_events,
+         t_start,
+         activities_tab,
+         transitions_tab,
+         durations_tab,
+         objects_tab,
+         traces_tab
+       ) do
     elapsed_ms = System.monotonic_time(:millisecond) - t_start
 
     # 1. Activity probabilities and Shannon Entropy
@@ -208,14 +266,27 @@ defmodule Ex4pmEngine.StochasticProfiler do
 
   defp events_from(_), do: []
 
-  defp record_event(ev, cs, n, {activities_tab, objects_tab, durations_tab, transitions_tab}) do
+  defp record_event(
+         ev,
+         cs,
+         n,
+         {activities_tab, objects_tab, durations_tab, transitions_tab, max_keys}
+       ) do
     %{act: act, objects: objects, duration: duration, case_id: case_id} = ev
+    InputCaps.ensure_room(activities_tab, act, max_keys, :activities)
     :ets.update_counter(activities_tab, act, {2, 1}, {act, 0})
-    Enum.each(objects, &:ets.update_counter(objects_tab, &1, {2, 1}, {&1, 0}))
+
+    Enum.each(objects, fn obj ->
+      InputCaps.ensure_room(objects_tab, obj, max_keys, :objects)
+      :ets.update_counter(objects_tab, obj, {2, 1}, {obj, 0})
+    end)
+
+    # durations is an unkeyed duplicate_bag; its growth is bounded by max_lines.
     if duration, do: :ets.insert(durations_tab, {act, duration})
 
     if prev_act = Map.get(cs, case_id) do
       pair_key = {prev_act, act}
+      InputCaps.ensure_room(transitions_tab, pair_key, max_keys, :transitions)
       :ets.update_counter(transitions_tab, pair_key, {2, 1}, {pair_key, 0})
     end
 

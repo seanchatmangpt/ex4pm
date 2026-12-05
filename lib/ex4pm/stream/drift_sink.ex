@@ -32,6 +32,8 @@ defmodule Ex4pm.Stream.DriftSink do
     * `:ks_alpha` (0.05), `:ewma_alpha` (0.3), `:forecast_alpha` (0.3)
     * `:forward` -- `(term -> any)`, default no-op
     * `:on_drift` -- `(report -> any)`, optional
+    * `:max_reports` -- retained report window, newest kept (default 1_000, or
+      `config :ex4pm, :drift_sink_max_reports`)
     * `:engine_opts` -- extra opts merged into every `Ex4pm.Engine.execute/3` call
   """
 
@@ -49,7 +51,13 @@ defmodule Ex4pm.Stream.DriftSink do
       forecast_alpha: Keyword.get(opts, :forecast_alpha, 0.3),
       forward: Keyword.get(opts, :forward, fn _ -> :ok end),
       on_drift: Keyword.get(opts, :on_drift),
-      engine_opts: Keyword.get(opts, :engine_opts, [])
+      engine_opts: Keyword.get(opts, :engine_opts, []),
+      max_reports:
+        max(
+          Keyword.get(opts, :max_reports) ||
+            Application.get_env(:ex4pm, :drift_sink_max_reports, 1_000),
+          1
+        )
     }
 
     Agent.start_link(fn -> %{config: config, sensors: %{}, reports: []} end)
@@ -156,7 +164,10 @@ defmodule Ex4pm.Stream.DriftSink do
       }
 
       report = if drift?, do: maybe_repair(config, report), else: report
-      Agent.update(pid, fn state -> %{state | reports: [report | state.reports]} end)
+
+      Agent.update(pid, fn state ->
+        %{state | reports: Enum.take([report | state.reports], config.max_reports)}
+      end)
 
       if drift? do
         config.forward.({:drift_detected, report})
