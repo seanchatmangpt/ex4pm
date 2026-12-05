@@ -4,9 +4,10 @@ defmodule Ex4pmEngine.Reactors.SelfConformanceReactor.StreamOcel do
 
   @impl true
   def run(%{ocel_path: path} = args, _context, _options) do
-    limit = Map.get(args, :limit) || 5000
+    caps = Ex4pmEngine.InputCaps.resolve()
+    limit = min(Map.get(args, :limit) || 5000, caps.max_lines)
 
-    if File.exists?(path) do
+    with :ok <- check_input(path, caps) do
       events =
         path
         |> File.stream!()
@@ -46,8 +47,13 @@ defmodule Ex4pmEngine.Reactors.SelfConformanceReactor.StreamOcel do
         |> Enum.to_list()
 
       {:ok, %{events: events, total_streamed: length(events)}}
-    else
-      {:error, {:file_not_found, path}}
+    end
+  end
+
+  defp check_input(path, caps) do
+    case Ex4pmEngine.InputCaps.check_file(path, caps) do
+      {:error, {:file_unreadable, :enoent}} -> {:error, {:file_not_found, path}}
+      other -> other
     end
   end
 end

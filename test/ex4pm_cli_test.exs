@@ -75,7 +75,14 @@ defmodule Ex4pm.CliWasmTest do
     assert json == %{
              "a" => nil,
              "b" => true,
-             "r" => %{"code" => "x", "message" => "m", "subject" => nil, "details" => %{}},
+             "r" => %{
+               "code" => "x",
+               "message" => "m",
+               "subject" => nil,
+               "details" => %{},
+               "missing_tokens" => nil,
+               "mode" => nil
+             },
              "t" => ["error", "y"]
            }
   end

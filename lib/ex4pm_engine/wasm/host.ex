@@ -220,16 +220,16 @@ defmodule Ex4pmEngine.Wasm.Host do
       {:ok, inst} ->
         %{state | instance: inst, sha256: inst.artifact_hash, refusal: nil}
 
-      {:error, %Refusal{} = r} ->
-        %{state | instance: nil, refusal: r, sha256: file_sha(state.path)}
-
-      {:error, posix} when is_atom(posix) ->
+      {:error, %Refusal{code: :file_read_failed, details: details}} ->
         r =
           Refusal.new(:wasm_artifact_missing, "wasm artifact cannot be read",
-            details: %{path: state.path, reason: inspect(posix)}
+            details: Map.put(details, :path, state.path)
           )
 
         %{state | instance: nil, refusal: r, sha256: nil}
+
+      {:error, %Refusal{} = r} ->
+        %{state | instance: nil, refusal: r, sha256: file_sha(state.path)}
 
       {:error, other} ->
         r =

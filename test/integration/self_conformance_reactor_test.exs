@@ -41,37 +41,38 @@ defmodule Ex4pm.Integration.SelfConformanceReactorTest do
 
   describe "live external OCEL log" do
     @describetag :live_external
+    @describetag :requires_live_ocel
 
     test "executes Reactor pipeline over the live-growing production OCEL log" do
-      cond do
-        not File.exists?(@live_ocel_path) ->
-          IO.puts("SKIPPED live_external: #{@live_ocel_path} absent")
+      hint = "(provide the log, or set EX4PM_ALLOW_SKIP_PREREQ=1 to exclude)"
 
-        not (File.stream!(@live_ocel_path)
-             |> Enum.any?(&String.contains?(&1, "ProductionResource"))) ->
-          IO.puts(
-            "SKIPPED live_external: #{@live_ocel_path} lacks object type ProductionResource"
-          )
+      assert File.exists?(@live_ocel_path),
+             "missing prerequisite requires_live_ocel: #{@live_ocel_path} absent #{hint}"
 
-        true ->
-          limit = 1000
+      assert Enum.any?(
+               File.stream!(@live_ocel_path),
+               &String.contains?(&1, "ProductionResource")
+             ),
+             "missing prerequisite requires_live_ocel: #{@live_ocel_path} " <>
+               "lacks object type ProductionResource #{hint}"
 
-          expected =
-            @live_ocel_path
-            |> File.stream!()
-            |> Enum.count(&(String.trim(&1) != ""))
-            |> min(limit)
+      limit = 1000
 
-          assert {:ok, report} =
-                   Reactor.run(SelfConformanceReactor, %{
-                     ocel_path: @live_ocel_path,
-                     limit: limit,
-                     target_ir: nil
-                   })
+      expected =
+        @live_ocel_path
+        |> File.stream!()
+        |> Enum.count(&(String.trim(&1) != ""))
+        |> min(limit)
 
-          assert report.standing == :ALIVE
-          assert report.total_events == expected
-      end
+      assert {:ok, report} =
+               Reactor.run(SelfConformanceReactor, %{
+                 ocel_path: @live_ocel_path,
+                 limit: limit,
+                 target_ir: nil
+               })
+
+      assert report.standing == :ALIVE
+      assert report.total_events == expected
     end
   end
 end

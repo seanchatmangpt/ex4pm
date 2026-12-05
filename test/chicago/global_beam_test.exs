@@ -61,17 +61,6 @@ defmodule Ex4pm.Chicago.GlobalBeamTest do
     {:ok, peers: peers, nodes: Enum.map(peers, &elem(&1, 1))}
   end
 
-  def concurrency_probe(delay_ms) do
-    started_us = System.system_time(:microsecond)
-    Process.sleep(delay_ms)
-
-    %{
-      started_us: started_us,
-      finished_us: System.system_time(:microsecond),
-      node: Node.self()
-    }
-  end
-
   test "qualification observes exact BEAM identity and finite system limits", %{nodes: nodes} do
     observation = Ex4pm.Qualification.environment()
 
@@ -202,7 +191,15 @@ defmodule Ex4pm.Chicago.GlobalBeamTest do
         )
       end)
 
-    Process.sleep(150)
+    # Observable: the remote DO is really executing :timer.sleep on the peer.
+    wait_until(fn ->
+      :erpc.call(node, :erlang, :processes, [])
+      |> Enum.any?(fn pid ->
+        :erpc.call(node, :erlang, :process_info, [pid, :current_function]) ==
+          {:current_function, {:timer, :sleep, 1}}
+      end)
+    end)
+
     :ok = Ex4pm.Chicago.Cluster.stop_peer(peer)
 
     assert {:error, error} = Task.await(runner, 15_000)
@@ -447,18 +444,24 @@ defmodule Ex4pm.Chicago.GlobalBeamTest do
 
   defp find_refusal(_value, _code), do: :error
 
-  defp wait_until(fun, attempts \\ 100)
-
-  defp wait_until(fun, attempts) when attempts > 0 do
-    if fun.() do
-      :ok
-    else
-      Process.sleep(25)
-      wait_until(fun, attempts - 1)
-    end
+  # Bounded deadline poll on a real observable; no sleep (scheduler yield only).
+  defp wait_until(fun, budget_ms \\ 5_000) do
+    do_wait_until(fun, System.monotonic_time(:millisecond) + budget_ms)
   end
 
-  defp wait_until(_fun, 0), do: flunk("condition did not become true before timeout")
+  defp do_wait_until(fun, deadline) do
+    cond do
+      fun.() ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("condition did not become true before timeout")
+
+      true ->
+        :erlang.yield()
+        do_wait_until(fun, deadline)
+    end
+  end
 
   defp collect_acks(expected, total) when total >= expected, do: total
 

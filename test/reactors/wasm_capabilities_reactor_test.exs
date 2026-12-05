@@ -71,7 +71,7 @@ defmodule Ex4pmEngine.Reactors.WasmCapabilitiesReactorTest do
 
     assert discover_result.standing == :alive
     assert discover_result.evidence.identity_observed == true
-    assert discover_result.evidence.transport_identity.replay_verified == true
+    assert discover_result.evidence.transport_identity.replay_verified == false
     assert String.starts_with?(discover_result.evidence.transport_identity.wasm_sha256, "sha256:")
 
     assert discover_result.evidence.wasm4pm_source_sha ==

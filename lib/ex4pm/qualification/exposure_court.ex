@@ -356,10 +356,24 @@ defmodule Ex4pm.Qualification.ExposureCourt do
   # lifecycle ops also have a dedicated function; the rest are reached via call/4
   defp sessions_function?(name) when name in ~w(new fork free) do
     Code.ensure_loaded?(@sessions_module) and
-      Enum.any?(1..3, &function_exported?(@sessions_module, String.to_atom(name), &1))
+      Enum.any?(1..3, &exported?(@sessions_module, name, &1))
   end
 
   defp sessions_function?(_), do: true
+
+  # A name with no existing atom cannot be an exported function.
+  defp existing_atom(name) do
+    {:ok, String.to_existing_atom(name)}
+  rescue
+    ArgumentError -> :error
+  end
+
+  defp exported?(m, name, arity) do
+    case existing_atom(name) do
+      {:ok, f} -> function_exported?(m, f, arity)
+      :error -> false
+    end
+  end
 
   # facade function names (besides call/4) that drive an op
   @session_facades %{
@@ -476,7 +490,12 @@ defmodule Ex4pm.Qualification.ExposureCourt do
 
     for m <- modules, Code.ensure_loaded?(m), n <- Enum.uniq(names), a <- 0..5, reduce: nil do
       nil ->
-        if function_exported?(m, String.to_atom(n), a), do: {m, String.to_atom(n), a}, else: nil
+        with {:ok, f} <- existing_atom(n),
+             true <- function_exported?(m, f, a) do
+          {m, f, a}
+        else
+          _ -> nil
+        end
 
       found ->
         found

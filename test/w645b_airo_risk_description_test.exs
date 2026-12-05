@@ -26,36 +26,38 @@ defmodule W645bAiroRiskDescriptionTest do
     assert File.exists?(ttl_path()), "missing #{ttl_path()}"
   end
 
-  # The rdflib court needs the /tmp/airo-venv interpreter; /tmp is ephemeral, so
-  # define the test only when it exists and warn loudly otherwise (loud skip,
-  # never a fake pass).
+  # The rdflib court needs the /tmp/airo-venv interpreter; /tmp is ephemeral. The test
+  # is always defined and tagged :requires_rdflib_venv: a missing prerequisite fails
+  # loudly, unless EX4PM_ALLOW_SKIP_PREREQ=1 (test_helper.exs then excludes the tag).
   @venv_python "/tmp/airo-venv/bin/python"
-  if File.regular?(@venv_python) do
-    test "TTL parses structurally with rdflib and union with the AIRo vocabulary" do
-      vocab = vocab_path()
-      assert vocab, "no AIRo vocabulary copy found"
 
-      {out, 0} =
-        System.cmd("/tmp/airo-venv/bin/python", [
-          "-c",
-          """
-          import sys, rdflib
-          g = rdflib.Graph()
-          g.parse(sys.argv[1], format="turtle")
-          n0 = len(g)
-          g.parse(sys.argv[2], format="turtle")
-          print("%d %d" % (n0, len(g)))
-          """,
-          ttl_path(),
-          vocab
-        ])
+  @tag :requires_rdflib_venv
+  test "TTL parses structurally with rdflib and union with the AIRo vocabulary" do
+    assert File.regular?(@venv_python),
+           "missing prerequisite requires_rdflib_venv: #{@venv_python} " <>
+             "(recreate the venv, or set EX4PM_ALLOW_SKIP_PREREQ=1 to exclude)"
 
-      [desc_n, union_n] = out |> String.trim() |> String.split() |> Enum.map(&String.to_integer/1)
-      assert desc_n > 0
-      assert union_n > desc_n
-    end
-  else
-    IO.warn("W645b rdflib court: SKIPPED — #{@venv_python} missing (recreate the venv to enable)")
+    vocab = vocab_path()
+    assert vocab, "no AIRo vocabulary copy found"
+
+    {out, 0} =
+      System.cmd(@venv_python, [
+        "-c",
+        """
+        import sys, rdflib
+        g = rdflib.Graph()
+        g.parse(sys.argv[1], format="turtle")
+        n0 = len(g)
+        g.parse(sys.argv[2], format="turtle")
+        print("%d %d" % (n0, len(g)))
+        """,
+        ttl_path(),
+        vocab
+      ])
+
+    [desc_n, union_n] = out |> String.trim() |> String.split() |> Enum.map(&String.to_integer/1)
+    assert desc_n > 0
+    assert union_n > desc_n
   end
 
   test "every cited local path exists on disk (line-number suffixes not used)" do

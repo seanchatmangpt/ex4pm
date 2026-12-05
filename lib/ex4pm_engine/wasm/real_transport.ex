@@ -91,12 +91,13 @@ defmodule Ex4pmEngine.Wasm.RealTransport do
 
   Instantiation imports are stubs derived from the SAME allowlist admission
   judged, so allowlist and stubs cannot drift. Returns `{:ok, instance}` with
-  the real SHA-256 of the artifact bytes (via `Ex4pm.Core.Hash`),
-  `{:error, posix}` if the file cannot be read, or `{:error, %Ex4pm.Refusal{}}`.
+  the real SHA-256 of the artifact bytes (via `Ex4pm.Core.Hash`), or
+  `{:error, %Ex4pm.Refusal{}}` (unreadable/irregular/oversized artifact:
+  `:file_read_failed | :non_regular_file_refused | :file_too_large`).
   """
   @spec start(String.t(), keyword()) :: {:ok, instance()} | {:error, term()}
   def start(path, opts) when is_binary(path) and is_list(opts) do
-    with {:ok, bytes} <- File.read(path),
+    with {:ok, bytes} <- Ex4pm.Core.BoundedFile.read(path),
          {:ok, admitted} <- Admission.admit(bytes, admission_opts(opts)),
          {:ok, store} <- Wasmex.Store.new(nil, admitted.engine),
          {:ok, pid} <-
@@ -267,11 +268,11 @@ defmodule Ex4pmEngine.Wasm.RealTransport do
   `accept/4`'s `admit_source/2` check passes for real rather than being
   bypassed).
 
-  Every call performs TWO real WASM invocations -- the algorithm itself via
-  `call/3`, then a real `<algo>_replay_v1` re-execution via `replay/3` -- so
-  `identity.replay_verified` reflects a genuinely recomputed digest match,
-  not an asserted `true`. `Ex4pmEngine.Wasm.Adapter.accept/4` only awards
-  `:alive` (vs. `:partial_alive`) when this real replay agrees.
+  By default (`verify_replay: false`), each call executes once via `call/4` and
+  reports `identity.replay_verified: false`. Pass `verify_replay: true` to run
+  the paired `<algo>_replay_v1` self-check via `replay/4`, so
+  `identity.replay_verified` reflects a genuinely recomputed digest match, not
+  an asserted `true`.
   """
   @spec default_transport(instance(), map()) ::
           (map(), keyword() -> {:ok, map(), map()} | {:error, term()})
@@ -288,9 +289,11 @@ defmodule Ex4pmEngine.Wasm.RealTransport do
       # Per-call limits (`:timeout`, `:max_request_bytes`, `:max_response_bytes`)
       # supplied by the adapter's `execute/3` opts reach the real Wasmex calls.
       call_opts = Keyword.take(opts, [:timeout, :max_request_bytes, :max_response_bytes])
+      verify_replay? = Keyword.get(opts, :verify_replay, false) == true
 
       with {:ok, response} <- call(instance, export_name, request, call_opts),
-           {:ok, replayed?} <- replay(instance, replay_export_name, request, call_opts) do
+           {:ok, replayed?} <-
+             maybe_replay(verify_replay?, instance, replay_export_name, request, call_opts) do
         result_digest = Map.get(response, "digest") || ""
 
         receipt = %{
@@ -318,6 +321,12 @@ defmodule Ex4pmEngine.Wasm.RealTransport do
       end
     end
   end
+
+  defp maybe_replay(true, instance, replay_export_name, request, call_opts),
+    do: replay(instance, replay_export_name, request, call_opts)
+
+  defp maybe_replay(false, _instance, _replay_export_name, _request, _call_opts),
+    do: {:ok, false}
 
   defp nonempty_or(value, _fallback) when is_binary(value) and byte_size(value) > 0, do: value
   defp nonempty_or(_value, fallback), do: fallback

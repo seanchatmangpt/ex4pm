@@ -78,6 +78,8 @@ defmodule Ex4pm.Runtime.Distributed do
 
   def concurrency_probe(delay_ms) do
     started_us = System.system_time(:microsecond)
+
+    # SLEEP-CLASS: SCHEDULING (probe payload: occupies this node for delay_ms so overlap can be measured)
     Process.sleep(delay_ms)
     %{started_us: started_us, finished_us: System.system_time(:microsecond), node: Node.self()}
   end

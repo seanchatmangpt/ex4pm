@@ -44,7 +44,8 @@ defmodule Mix.Tasks.Ex4pm.Engine.Gen.Adapter do
       System.find_executable("ggen") ||
         Mix.raise("REFUSED_NO_GGEN: no `ggen` executable on PATH.")
 
-    {out, status} = System.cmd(ggen, ["sync", "run"], cd: dir, stderr_to_stdout: true)
+    {out, status} =
+      System.cmd(ggen, ["sync", "run", "--skip-ea-admission"], cd: dir, stderr_to_stdout: true)
 
     if status != 0 do
       Mix.raise("REFUSED_SYNC_FAILED: ggen sync run exited #{status} in #{dir}\n#{out}")

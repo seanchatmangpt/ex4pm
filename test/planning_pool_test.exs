@@ -81,15 +81,22 @@ defmodule Ex4pm.Runtime.PlanningPoolTest do
     assert {:error, _reason} = PlanningPool.status(pool)
   end
 
-  defp eventually(fun, attempts \\ 20)
-  defp eventually(_fun, 0), do: false
+  # Bounded deadline poll on a real observable; no sleep (scheduler yield only).
+  defp eventually(fun, budget_ms \\ 2_000) do
+    do_eventually(fun, System.monotonic_time(:millisecond) + budget_ms)
+  end
 
-  defp eventually(fun, attempts) do
-    if fun.() do
-      true
-    else
-      Process.sleep(10)
-      eventually(fun, attempts - 1)
+  defp do_eventually(fun, deadline) do
+    cond do
+      fun.() ->
+        true
+
+      System.monotonic_time(:millisecond) > deadline ->
+        false
+
+      true ->
+        :erlang.yield()
+        do_eventually(fun, deadline)
     end
   end
 end

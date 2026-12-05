@@ -42,6 +42,8 @@ defmodule Ex4pmEngine.Wasm.FerroplanTransport do
   @wasi_module "wasi_snapshot_preview1"
   @required_exports ["fp_alloc", "fp_call", "fp_dealloc", "memory"]
   @default_timeout 30_000
+  @max_request_bytes 16 * 1024 * 1024
+  @max_response_bytes 64 * 1024 * 1024
 
   @manifest_path Path.expand("../../../priv/ferroplan/MANIFEST.json", __DIR__)
 
@@ -70,12 +72,16 @@ defmodule Ex4pmEngine.Wasm.FerroplanTransport do
       when is_pid(pid) and is_binary(op) and is_map(request) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
 
+    max_request = Keyword.get(opts, :max_request_bytes, @max_request_bytes)
+    max_response = Keyword.get(opts, :max_response_bytes, @max_response_bytes)
+
     with {:ok, data} <- encode(Map.put(request, "op", op)),
+         :ok <- check_request_size(data, max_request),
          {:ok, store, memory} <- store_and_memory(pid),
          {:ok, ptr} <- alloc(pid, byte_size(data), timeout),
          :ok <- write(pid, store, memory, ptr, data, timeout),
          {:ok, packed} <- call_export(pid, "fp_call", [ptr, byte_size(data)], timeout) do
-      read_response(pid, store, memory, packed, timeout)
+      read_response(pid, store, memory, packed, timeout, max_response)
     end
   rescue
     error ->
@@ -96,15 +102,18 @@ defmodule Ex4pmEngine.Wasm.FerroplanTransport do
   # -- start helpers ---------------------------------------------------------
 
   defp read_artifact(path) do
-    case File.read(path) do
+    case Ex4pm.Core.BoundedFile.read(path) do
       {:ok, bytes} ->
         {:ok, bytes}
 
-      {:error, posix} ->
+      {:error, %Refusal{code: :file_read_failed, details: details}} ->
         {:error,
          Refusal.new(:ferroplan_artifact_unreadable, "cannot read ferroplan wasm artifact",
-           details: %{path: path, reason: posix}
+           details: %{path: path, reason: details[:reason]}
          )}
+
+      {:error, %Refusal{}} = refusal ->
+        refusal
     end
   end
 
@@ -231,15 +240,33 @@ defmodule Ex4pmEngine.Wasm.FerroplanTransport do
        )}
   end
 
-  defp read_response(pid, store, memory, packed, timeout) do
+  defp check_request_size(data, max) when byte_size(data) <= max, do: :ok
+
+  defp check_request_size(data, max) do
+    {:error,
+     Refusal.new(:resource_limit, "request exceeds max_request_bytes",
+       details: %{limit: max, actual: byte_size(data)}
+     )}
+  end
+
+  defp read_response(pid, store, memory, packed, timeout, max_response) do
     packed = band(packed, 0xFFFF_FFFF_FFFF_FFFF)
     out_ptr = bsr(packed, 32)
     out_len = band(packed, 0xFFFF_FFFF)
 
-    out = Wasmex.Memory.read_binary(store, memory, out_ptr, out_len)
-    _ = call_export(pid, "fp_dealloc", [out_ptr, out_len], timeout)
+    if out_len > max_response do
+      _ = call_export(pid, "fp_dealloc", [out_ptr, out_len], timeout)
 
-    decode_response(out)
+      {:error,
+       Refusal.new(:resource_limit, "response exceeds max_response_bytes",
+         details: %{limit: max_response, actual: out_len}
+       )}
+    else
+      out = Wasmex.Memory.read_binary(store, memory, out_ptr, out_len)
+      _ = call_export(pid, "fp_dealloc", [out_ptr, out_len], timeout)
+
+      decode_response(out)
+    end
   end
 
   @doc """

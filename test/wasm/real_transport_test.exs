@@ -39,6 +39,14 @@ defmodule Ex4pmEngine.Wasm.RealTransportTest do
     end
   end
 
+  test "irregular and missing artifact paths are typed refusals, not raises" do
+    assert {:error, %Ex4pm.Refusal{code: :non_regular_file_refused}} =
+             RealTransport.start(System.tmp_dir!(), expected_sha256: :unpinned)
+
+    assert {:error, %Ex4pm.Refusal{code: :file_read_failed}} =
+             RealTransport.start("/nonexistent/ex4pm.wasm", expected_sha256: :unpinned)
+  end
+
   @tag :real_wasm
   test "discover_v1 runs for real against real linear memory and returns the real directly-follows graph",
        %{instance: instance} do
@@ -82,7 +90,7 @@ defmodule Ex4pmEngine.Wasm.RealTransportTest do
   end
 
   @tag :real_wasm
-  test "default_transport/2 produces the {:ok, response, identity} shape Ex4pmEngine.Wasm.Adapter expects, with a real replay_verified",
+  test "default_transport/2 produces the {:ok, response, identity} shape Ex4pmEngine.Wasm.Adapter expects, skipping replay by default and verifying on verify_replay: true",
        %{instance: instance} do
     transport =
       RealTransport.default_transport(instance, %{
@@ -104,8 +112,14 @@ defmodule Ex4pmEngine.Wasm.RealTransportTest do
              response["receipt"]
 
     assert identity.observed == true
-    assert identity.replay_verified == true
+    assert identity.replay_verified == false
     assert String.starts_with?(identity.wasm_sha256, "sha256:")
+
+    assert {:ok, _response, verified_identity} =
+             transport.(%{"traces" => [["a", "b"]]}, verify_replay: true)
+
+    assert verified_identity.observed == true
+    assert verified_identity.replay_verified == true
   end
 
   @tag :real_wasm
@@ -126,7 +140,17 @@ defmodule Ex4pmEngine.Wasm.RealTransportTest do
              )
 
     assert result.standing == :alive
+    assert result.evidence.replay_verified == false
     assert result.value["activities"] == ["a", "b", "c"]
+
+    assert {:ok, verified} =
+             Ex4pmEngine.Wasm.Discover.execute(:discover, %{traces: [["a", "b", "c"]]},
+               discover_wasm_fun: transport,
+               verify_replay: true
+             )
+
+    assert verified.standing == :alive
+    assert verified.evidence.replay_verified == true
   end
 
   @tag :real_wasm
@@ -163,6 +187,7 @@ defmodule Ex4pmEngine.Wasm.RealTransportTest do
     request = %{"traces" => [["a", "b"]]}
 
     assert {:error, %Ex4pm.Refusal{code: :call_timeout}} = transport.(request, timeout: 0)
-    assert {:ok, _response, %{replay_verified: true}} = transport.(request, [])
+    assert {:ok, _response, %{replay_verified: false}} = transport.(request, [])
+    assert {:ok, _response, %{replay_verified: true}} = transport.(request, verify_replay: true)
   end
 end

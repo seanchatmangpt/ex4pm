@@ -64,12 +64,23 @@ defmodule Ex4pm.OCEL.WriterTest do
     assert is_binary(json)
 
     {:ok, reparsed} = OCEL.normalize(Jason.decode!(json))
-    assert {:ok, reparsed} = {:ok, reparsed}
+    assert is_list(reparsed.events)
+    assert is_map(reparsed.objects)
+    # Re-encoding the reparsed log must reproduce the writer's bytes exactly.
+    assert {:ok, ^json} =
+             Ex4pm.OCEL.Writer.encode(
+               build_log(
+                 reparsed.events,
+                 reparsed.objects,
+                 Map.get(reparsed, :object_relationships, [])
+               )
+             )
 
     assert length(reparsed.events) == 2
     assert map_size(reparsed.objects) == 2
 
-    for {orig, back} <- Enum.zip(Enum.sort_by(log.events, &{&1.timestamp, &1.id}), reparsed.events) do
+    for {orig, back} <-
+          Enum.zip(Enum.sort_by(log.events, &{&1.timestamp, &1.id}), reparsed.events) do
       assert back.id == orig.id
       assert back.activity == orig.activity
       assert back.timestamp == orig.timestamp
@@ -149,7 +160,8 @@ defmodule Ex4pm.OCEL.WriterTest do
 
     objects =
       Map.new(0..49, fn i ->
-        {"o#{i}", %ObjectRef{id: "o#{i}", type: "thing", attributes: %{"n" => [%{value: i, time: nil}]}}}
+        {"o#{i}",
+         %ObjectRef{id: "o#{i}", type: "thing", attributes: %{"n" => [%{value: i, time: nil}]}}}
       end)
 
     normalized = %{events: events, objects: objects, object_relationships: []}

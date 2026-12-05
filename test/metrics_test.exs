@@ -18,33 +18,44 @@ defmodule Ex4pm.Stream.MetricsTest do
     %{name: name}
   end
 
-  defp wait_until(fun, attempts \\ 50) do
+  # Bounded deadline poll on a real observable; no sleep (scheduler yield only).
+  defp wait_until(fun, budget_ms \\ 2_000) do
+    deadline = System.monotonic_time(:millisecond) + budget_ms
+    do_wait_until(fun, deadline)
+  end
+
+  defp do_wait_until(fun, deadline) do
     cond do
       fun.() ->
         :ok
 
-      attempts <= 0 ->
+      System.monotonic_time(:millisecond) > deadline ->
         flunk("condition never became true")
 
       true ->
-        Process.sleep(20)
-        wait_until(fun, attempts - 1)
+        :erlang.yield()
+        do_wait_until(fun, deadline)
     end
   end
 
-  defp scrape_until(name, pattern, attempts \\ 50) do
+  defp scrape_until(name, pattern, budget_ms \\ 2_000) do
+    deadline = System.monotonic_time(:millisecond) + budget_ms
+    do_scrape_until(name, pattern, deadline)
+  end
+
+  defp do_scrape_until(name, pattern, deadline) do
     output = Metrics.scrape(name)
 
     cond do
       output =~ pattern ->
         output
 
-      attempts <= 0 ->
+      System.monotonic_time(:millisecond) > deadline ->
         output
 
       true ->
-        Process.sleep(20)
-        scrape_until(name, pattern, attempts - 1)
+        :erlang.yield()
+        do_scrape_until(name, pattern, deadline)
     end
   end
 

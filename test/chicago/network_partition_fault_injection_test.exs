@@ -253,16 +253,22 @@ defmodule Ex4pm.Chicago.NetworkPartitionFaultInjectionTest do
     _, _ -> :ok
   end
 
+  # Bounded deadline poll (callers pass 200 => 5_000 ms budget); no sleep.
   defp wait_until(fun, attempts) do
-    if fun.() do
-      :ok
-    else
-      if attempts > 0 do
-        Process.sleep(25)
-        wait_until(fun, attempts - 1)
-      else
+    do_wait_until(fun, System.monotonic_time(:millisecond) + attempts * 25)
+  end
+
+  defp do_wait_until(fun, deadline) do
+    cond do
+      fun.() ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
         :timeout
-      end
+
+      true ->
+        :erlang.yield()
+        do_wait_until(fun, deadline)
     end
   end
 end

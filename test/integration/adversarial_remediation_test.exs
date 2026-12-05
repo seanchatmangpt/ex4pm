@@ -57,20 +57,44 @@ defmodule Ex4pm.Integration.AdversarialRemediationTest do
         |> OCPN.add_arc("p_invoice_held", "t1_needs_invoice", "Invoice")
         |> OCPN.add_arc("p_order_held", "t2_needs_order", "Order")
 
-      # Must detect the cross-object deadlock
-      result = SoundnessEngine.detect_global_deadlock(net)
+      assert {:error, %{violation: :global_cross_object_deadlock, cycle_path: path}} =
+               SoundnessEngine.detect_global_deadlock(net)
 
-      # Either the net is fine structurally (our simple RAG may not detect
-      # this exact form without circular arcs), or it flags correctly
-      case result do
-        {:error, %{violation: :global_cross_object_deadlock}} ->
-          # Cycle detected correctly
-          assert true
+      # cycle_path shape: [t1, [needed types], t2, [needed types]]; compare as a set
+      flat = path |> List.flatten() |> MapSet.new()
 
-        {:ok, %{global_deadlock_free?: true}} ->
-          # RAG is acyclic at the structural level — sub-net reachability handles the rest
-          assert true
-      end
+      assert flat ==
+               MapSet.new(["t1_needs_invoice", "t2_needs_order", "Order", "Invoice"])
+    end
+
+    test "no circular wait when T2 consumes only Invoice" do
+      net =
+        OCPN.new("no_circular_wait", ["Order", "Invoice"])
+        |> OCPN.add_place("p_order_held", "Order", initial: true)
+        |> OCPN.add_place("p_order_released", "Order", terminal: true)
+        |> OCPN.add_place("p_invoice_held", "Invoice", initial: true)
+        |> OCPN.add_place("p_invoice_released", "Invoice", terminal: true)
+        |> OCPN.add_transition("t1_needs_invoice", "T1 waits for Invoice", ["Order", "Invoice"])
+        |> OCPN.add_transition("t2_needs_order", "T2 consumes Invoice only", ["Invoice"])
+        |> OCPN.add_arc("p_order_held", "t1_needs_invoice", "Order")
+        |> OCPN.add_arc("t1_needs_invoice", "p_order_released", "Order")
+        |> OCPN.add_arc("p_invoice_held", "t2_needs_order", "Invoice")
+        |> OCPN.add_arc("t2_needs_order", "p_invoice_released", "Invoice")
+        |> OCPN.add_arc("p_invoice_held", "t1_needs_invoice", "Invoice")
+
+      assert {:ok, %{global_deadlock_free?: true}} = SoundnessEngine.detect_global_deadlock(net)
+
+      # V2611-097: the pairwise RAG check is a heuristic. t1 and t2 compete for the single
+      # Invoice token; if t1 wins, t2 starves (empty marking, no enabled transition). The
+      # exhaustive state-space exploration must expose it, so "deadlock-free" is not
+      # certified by the heuristic alone.
+      assert {:error, %{violation: :deadlock, counter_example_trace: trace}} =
+               SoundnessEngine.verify_reachability(net, "Invoice")
+
+      assert trace == ["t1_needs_invoice"]
+
+      # The Order sub-net alone remains sound under exhaustive exploration.
+      assert {:ok, %{sound?: true}} = SoundnessEngine.verify_reachability(net, "Order")
     end
   end
 

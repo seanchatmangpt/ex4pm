@@ -100,7 +100,8 @@ defmodule Ex4pmEngine.Wasm.Adapter do
                   protocol: @protocol,
                   wasm_export: @wasm_export,
                   wasm_replay_export: @wasm_replay_export,
-                  wasm4pm_source_sha: @wasm4pm_source_sha
+                  wasm4pm_source_sha: @wasm4pm_source_sha,
+                  verify_replay: Keyword.get(opts, :verify_replay, false) == true
                 })
 
               {:ok, response} when is_map(response) ->
@@ -110,7 +111,8 @@ defmodule Ex4pmEngine.Wasm.Adapter do
                   protocol: @protocol,
                   wasm_export: @wasm_export,
                   wasm_replay_export: @wasm_replay_export,
-                  wasm4pm_source_sha: @wasm4pm_source_sha
+                  wasm4pm_source_sha: @wasm4pm_source_sha,
+                  verify_replay: Keyword.get(opts, :verify_replay, false) == true
                 })
 
               response when is_map(response) ->
@@ -120,7 +122,8 @@ defmodule Ex4pmEngine.Wasm.Adapter do
                   protocol: @protocol,
                   wasm_export: @wasm_export,
                   wasm_replay_export: @wasm_replay_export,
-                  wasm4pm_source_sha: @wasm4pm_source_sha
+                  wasm4pm_source_sha: @wasm4pm_source_sha,
+                  verify_replay: Keyword.get(opts, :verify_replay, false) == true
                 })
 
               {:error, %Refusal{} = refusal} ->
@@ -269,6 +272,8 @@ defmodule Ex4pmEngine.Wasm.Adapter do
   end
 
   defp validate_observed_identity(identity, ctx) do
+    verify_replay? = Map.get(ctx, :verify_replay, false) == true
+
     cond do
       not observed_identity?(identity) ->
         :ok
@@ -284,7 +289,7 @@ defmodule Ex4pmEngine.Wasm.Adapter do
            }
          )}
 
-      field(identity, :replay_verified) != true ->
+      verify_replay? and field(identity, :replay_verified) != true ->
         {:error,
          Ex4pm.Refusal.new(
            :"#{ctx.algorithm_id}_wasm_replay_unverified",
@@ -298,9 +303,11 @@ defmodule Ex4pmEngine.Wasm.Adapter do
   end
 
   defp exact_observed_identity?(identity, ctx) do
+    verify_replay? = Map.get(ctx, :verify_replay, false) == true
+
     observed_identity?(identity) and
       field(identity, :wasm4pm_source_sha) == ctx.wasm4pm_source_sha and
-      field(identity, :replay_verified) == true and
+      (not verify_replay? or field(identity, :replay_verified) == true) and
       is_binary(nonempty(field(identity, :wasm_sha256)))
   end
 

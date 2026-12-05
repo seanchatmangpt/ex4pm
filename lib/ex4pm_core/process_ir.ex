@@ -490,20 +490,32 @@ defmodule Ex4pmCore.ProcessIR do
       default_b = value(map, [:default_branch, "default_branch"])
       meta = value(map, [:metadata, "metadata"]) || %{}
 
-      {:ok,
-       %Choice{
-         id: to_string(id),
-         branches: Enum.map(branches, &to_string/1),
-         type: if(is_binary(type), do: String.to_existing_atom(type), else: type),
-         conditions: Map.new(conds, fn {k, v} -> {to_string(k), to_string(v)} end),
-         default_branch: if(default_b, do: to_string(default_b), else: nil),
-         metadata: meta
-       }}
+      with {:ok, type_atom} <- existing_atom(type, :invalid_choice, map) do
+        {:ok,
+         %Choice{
+           id: to_string(id),
+           branches: Enum.map(branches, &to_string/1),
+           type: type_atom,
+           conditions: Map.new(conds, fn {k, v} -> {to_string(k), to_string(v)} end),
+           default_branch: if(default_b, do: to_string(default_b), else: nil),
+           metadata: meta
+         }}
+      end
     end
   end
 
   defp normalize_choice(other),
     do: {:error, Refusal.new(:invalid_choice, "Choice must be a map or struct", subject: other)}
+
+  # External strings must never mint atoms; unknown names are a typed refusal.
+  defp existing_atom(value, _code, _subject) when not is_binary(value), do: {:ok, value}
+
+  defp existing_atom(value, code, subject) do
+    {:ok, String.to_existing_atom(value)}
+  rescue
+    ArgumentError ->
+      {:error, Refusal.new(code, "Unknown type #{inspect(value)}", subject: subject)}
+  end
 
   defp normalize_loop(%Loop{} = l),
     do: {:ok, %{l | id: to_string(l.id), body: to_string(l.body), redo: to_string(l.redo)}}
@@ -605,8 +617,6 @@ defmodule Ex4pmCore.ProcessIR do
     if is_nil(id) or is_nil(type) do
       {:error, Refusal.new(:invalid_policy, "Policy must contain id and type", subject: map)}
     else
-      type_atom = if is_binary(type), do: String.to_existing_atom(type), else: type
-
       acts =
         value(map, [:target_activities, "target_activities", :activities, "activities"]) || []
 
@@ -615,16 +625,18 @@ defmodule Ex4pmCore.ProcessIR do
       desc = value(map, [:description, "description"]) || ""
       meta = value(map, [:metadata, "metadata"]) || %{}
 
-      {:ok,
-       %Policy{
-         id: to_string(id),
-         type: type_atom,
-         target_activities: Enum.map(List.wrap(acts), &to_string/1),
-         target_objects: Enum.map(List.wrap(objs), &to_string/1),
-         rules: rules,
-         description: to_string(desc),
-         metadata: meta
-       }}
+      with {:ok, type_atom} <- existing_atom(type, :invalid_policy, map) do
+        {:ok,
+         %Policy{
+           id: to_string(id),
+           type: type_atom,
+           target_activities: Enum.map(List.wrap(acts), &to_string/1),
+           target_objects: Enum.map(List.wrap(objs), &to_string/1),
+           rules: rules,
+           description: to_string(desc),
+           metadata: meta
+         }}
+      end
     end
   end
 
@@ -683,16 +695,18 @@ defmodule Ex4pmCore.ProcessIR do
       card = value(map, [:cardinality, "cardinality"]) || "1..*"
       meta = value(map, [:metadata, "metadata"]) || %{}
 
-      {:ok,
-       %Relationship{
-         id: to_string(id),
-         source: to_string(src),
-         target: to_string(tgt),
-         type: if(is_binary(type), do: String.to_existing_atom(type), else: type),
-         qualifier: to_string(qual),
-         cardinality: to_string(card),
-         metadata: meta
-       }}
+      with {:ok, type_atom} <- existing_atom(type, :invalid_relationship, map) do
+        {:ok,
+         %Relationship{
+           id: to_string(id),
+           source: to_string(src),
+           target: to_string(tgt),
+           type: type_atom,
+           qualifier: to_string(qual),
+           cardinality: to_string(card),
+           metadata: meta
+         }}
+      end
     end
   end
 

@@ -51,7 +51,9 @@ defmodule Mix.Tasks.Ex4pm.Release.Contract do
     do: System.get_env("EX4PM_SUBJECT_TREE") || git!("HEAD^{tree}")
 
   defp git!(rev) do
-    case System.cmd("git", ["rev-parse", rev], stderr_to_stdout: true) do
+    case System.cmd("git", ["rev-parse", "--verify", "--end-of-options", rev],
+           stderr_to_stdout: true
+         ) do
       {value, 0} -> String.trim(value)
       {error, status} -> Mix.raise("cannot resolve #{rev}: exit=#{status} #{error}")
     end
