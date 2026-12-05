@@ -54,7 +54,7 @@ defmodule Ex4pm.Engine.CallLogTest do
     assert is_integer(m.duration) and m.duration > 0
     assert meta.engine == :wasm_discover and meta.operation == :discover
     assert meta.standing == :alive and meta.refusal_code == nil
-    assert meta.replay_verified == true
+    assert meta.replay_verified == false
 
     assert [env] = CallLog.events()
     log = assert_valid(env)
@@ -65,7 +65,8 @@ defmodule Ex4pm.Engine.CallLogTest do
     assert Enum.sort(Enum.map(Map.values(log.objects), &to_string(&1.type))) ==
              ["artifact", "engine", "run"]
 
-    assert Ex4pm.Event.__struct__() && ev.attributes != %{}
+    assert %Ex4pm.Event{} = ev
+    assert ev.attributes != %{}
     assert inspect(ev.attributes) =~ "alive"
     assert inspect(ev.attributes) =~ "duration_ms"
     assert inspect(ev.attributes) =~ "replay_verified"

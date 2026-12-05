@@ -120,7 +120,7 @@ defmodule Ex4pmEngine.Wasm.AdmissionTest do
 
     test "a one-byte flip in a data segment still compiles but breaks the pin" do
       {pre, _} = :binary.match(@fixture_bytes, "not json")
-      <<head::binary-size(pre), b, tail::binary>> = @fixture_bytes
+      <<head::binary-size(^pre), b, tail::binary>> = @fixture_bytes
       flipped = <<head::binary, Bitwise.bxor(b, 1), tail::binary>>
 
       assert byte_size(flipped) == byte_size(@fixture_bytes)
@@ -194,6 +194,33 @@ defmodule Ex4pmEngine.Wasm.AdmissionTest do
 
       assert Admission.manifest()["protocol"] == "wasm4pm.ex4pm-bindings/v1"
       assert "memory" in Admission.required_exports()
+    end
+
+    test "caches in an owned :ets table (never :persistent_term) and survives caller exit" do
+      Admission.purge_cache()
+      before_count = :persistent_term.info().count
+
+      {:ok, entry_from_task} =
+        Task.async(fn ->
+          Admission.admit(@fixture_bytes, fixture_opts())
+        end)
+        |> Task.await()
+
+      assert :ets.whereis(:ex4pm_wasm_admission_cache) != :undefined
+      assert Admission.cache_size() >= 1
+
+      # Caller process exited, yet the GenServer-owned ETS entry stays cached.
+      assert {:ok, ^entry_from_task} = Admission.admit(@fixture_bytes, fixture_opts())
+
+      # No Admission keys in :persistent_term; eviction/purge do not trigger literal-area GC.
+      assert :persistent_term.info().count == before_count
+
+      assert [] ==
+               for(
+                 {k, _} <- :persistent_term.get(),
+                 match?({Admission, _, _, _}, k) or k == {Admission, :admitted_order},
+                 do: k
+               )
     end
   end
 
@@ -295,6 +322,38 @@ defmodule Ex4pmEngine.Wasm.AdmissionTest do
 
       assert {:error, %Refusal{code: :call_trapped}} =
                RealTransport.replay(instance, "wasm4pm_ex4pm_discover_replay_v1", %{})
+    end
+
+    test "default_transport skips replay by default (1x call) and runs it only with verify_replay: true" do
+      instance = start_fixture(required_exports: ["wasm4pm_ex4pm_trap_v1" | @fixture_required])
+
+      algo = %{
+        export_name: "wasm4pm_ex4pm_discover_v1",
+        replay_export_name: "wasm4pm_ex4pm_trap_v1",
+        algorithm_id: :discover,
+        protocol: Ex4pmEngine.Wasm.Adapter.protocol(),
+        wasm4pm_source_sha: Ex4pmEngine.Wasm.Adapter.wasm4pm_source_sha()
+      }
+
+      transport_with_trap_replay = RealTransport.default_transport(instance, algo)
+
+      # Default (verify_replay: false): trap replay export is NOT invoked; call executes once.
+      assert {:ok, %{"standing" => "ALIVE"}, %{observed: true, replay_verified: false}} =
+               transport_with_trap_replay.(%{"traces" => []}, [])
+
+      # Opt-in (verify_replay: true): replay export IS invoked and hits the real trap.
+      assert {:error, %Refusal{code: :call_trapped}} =
+               transport_with_trap_replay.(%{"traces" => []}, verify_replay: true)
+
+      # Control with real discover replay export + verify_replay: true.
+      transport_real =
+        RealTransport.default_transport(instance, %{
+          algo
+          | replay_export_name: "wasm4pm_ex4pm_discover_replay_v1"
+        })
+
+      assert {:ok, %{"standing" => "ALIVE"}, %{observed: true, replay_verified: true}} =
+               transport_real.(%{"traces" => []}, verify_replay: true)
     end
   end
 

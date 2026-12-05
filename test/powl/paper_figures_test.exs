@@ -13,7 +13,7 @@ defmodule Ex4pmEngine.POWL.PaperFiguresTest do
   use ExUnit.Case, async: true
 
   alias Ex4pmEngine.POWL
-  alias Ex4pmEngine.POWL.{ChoiceGraph, Language, Shuffle}
+  alias Ex4pmEngine.POWL.{ChoiceGraph, Language}
   alias Ex4pmEngine.SoundnessProver
 
   describe "BPM 2025: Figure 1 & 2 Case Study" do

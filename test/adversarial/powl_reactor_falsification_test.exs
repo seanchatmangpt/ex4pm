@@ -7,7 +7,7 @@ defmodule Ex4pmEngine.Adversarial.POWLReactorFalsificationTest do
 
   alias Ex4pmEngine.Decomposition.WFNetToPOWL
   alias Ex4pmEngine.IO.BPMNPoolExporter
-  alias Ex4pmEngine.Miner.{InductiveMiner, OCPOWL}
+  alias Ex4pmEngine.Miner.OCPOWL
   alias Ex4pmEngine.POWL
   alias Ex4pmEngine.POWL.Language
   alias Ex4pmEngine.SoundnessProver

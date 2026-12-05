@@ -6,7 +6,6 @@ defmodule Ex4pmEngine.POWL.LanguageTest do
   use ExUnit.Case, async: true
 
   alias Ex4pmEngine.POWL
-  alias Ex4pmEngine.POWL.ChoiceGraph
   alias Ex4pmEngine.POWL.Language
 
   test "evaluates exact language of nested POWL 2.0 ChoiceGraph & PartialOrder model" do

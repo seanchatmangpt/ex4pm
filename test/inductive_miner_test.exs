@@ -6,7 +6,7 @@ defmodule Ex4pmEngine.InductiveMinerTest do
   use ExUnit.Case, async: true
 
   alias Ex4pmEngine.InductiveMiner
-  alias Ex4pmEngine.POWL.{ChoiceGraph, Language}
+  alias Ex4pmEngine.POWL.Language
   alias Ex4pmEngine.SoundnessProver
 
   describe "BPM 2025: Theorem 1 Fitness Guarantee & Choice Graph Cut" do

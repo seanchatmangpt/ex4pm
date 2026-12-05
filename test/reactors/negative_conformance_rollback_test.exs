@@ -6,7 +6,6 @@ defmodule Ex4pmEngine.Reactors.NegativeConformanceRollbackTest do
   use ExUnit.Case, async: false
 
   alias Ex4pmEngine.Reactors.OrderToDeliveryEnterpriseReactor
-  alias Ex4pmEvidence.Conformance
   alias Ex4pmEngine.POWL
 
   describe "Fortune 5 Negative Verification: Fault Injection, Non-Conformance, & LIFO Rollback Conformance" do
@@ -45,7 +44,7 @@ defmodule Ex4pmEngine.Reactors.NegativeConformanceRollbackTest do
       assert "deliver" in forward_activities
 
       # 3. Check Forward Conformance: MUST fail (fitness < 1.0) because Deliver aborted
-      forward_model =
+      _forward_model =
         POWL.choice_graph(
           "forward_order_net",
           [

@@ -63,7 +63,7 @@ defmodule Ex4pmEngine.Wasm.BundledArtifactTest do
 
   defp sections(<<id, rest::binary>>, acc) do
     {size, rest} = leb(rest)
-    <<body::binary-size(size), rest::binary>> = rest
+    <<body::binary-size(^size), rest::binary>> = rest
     sections(rest, section(id, body, acc))
   end
 
@@ -80,7 +80,7 @@ defmodule Ex4pmEngine.Wasm.BundledArtifactTest do
 
   defp read_exports(n, rest, acc) do
     {len, rest} = leb(rest)
-    <<name::binary-size(len), kind, rest::binary>> = rest
+    <<name::binary-size(^len), kind, rest::binary>> = rest
     {_idx, rest} = leb(rest)
     read_exports(n - 1, rest, [{name, kind} | acc])
   end

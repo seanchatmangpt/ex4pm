@@ -30,6 +30,7 @@ defmodule Ex4pm.MixProject do
       package: package(),
       docs: docs(),
       elixirc_paths: elixirc_paths(Mix.env()),
+      consolidate_protocols: Mix.env() != :test,
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
@@ -93,7 +94,7 @@ defmodule Ex4pm.MixProject do
       # on any compile; the top of this file sets that default itself
       # (Mix always evaluates a dep's mix.exs before compiling its lib/) so
       # a consumer never has to configure it.
-      {:ash, "~> 3.31"},
+      {:ash, "~> 3.38"},
       # Bumped to match consumers (e.g. xaas) that pull ex4pm in as a path
       # dep and resolve a unified dep tree at ash_admin ~> 1.3 -- this
       # module's own `admin do show?(true) end` block has no 0.12-only API
@@ -131,7 +132,7 @@ defmodule Ex4pm.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       # Manufacturing-time tool only (`mix ggen_igniter.sync`) -- never a
       # runtime dependency of generated code.
-      {:ggen_igniter, "~> 26.9", only: [:dev, :test], runtime: false},
+      {:ggen_igniter, "~> 26.9", only: [:dev, :test], optional: true, runtime: false},
 
       # ash_admin's own LiveView UI needs Phoenix/LiveView to compile even
       # though nothing outside ash_admin uses them directly.

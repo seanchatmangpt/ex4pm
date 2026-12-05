@@ -6,7 +6,7 @@ defmodule Ex4pmEngine.Wasm.FerroplanTransportTest do
 
   @packaged Path.expand("../../priv/ferroplan/ferroplan_wasm.wasm", __DIR__)
   @dev "/Users/sac/ferroplan/target/wasm32-wasip1/release/ferroplan_wasm.wasm"
-  @artifact if File.exists?(@packaged), do: @packaged, else: @dev
+  @artifact Enum.find([@packaged, @dev], &File.exists?/1) || @dev
   @examples "/Users/sac/ferroplan/examples/logistics"
 
   setup_all do
@@ -134,6 +134,28 @@ defmodule Ex4pmEngine.Wasm.FerroplanTransportTest do
   test "missing file is refused" do
     assert {:error, %Refusal{code: :ferroplan_artifact_unreadable}} =
              T.start("/nonexistent/ferroplan.wasm", expected_sha256: :unpinned)
+  end
+
+  test "oversized request is refused before any guest allocation", %{pid: pid} do
+    assert {:error, %Refusal{code: :resource_limit, details: %{limit: 10, actual: actual}}} =
+             T.call(pid, "version", %{"pad" => String.duplicate("x", 100)},
+               max_request_bytes: 10
+             )
+
+    assert actual > 10
+    assert {:ok, %{"version" => _}} = T.call(pid, "version", %{})
+  end
+
+  test "oversized response is refused and the instance survives", %{pid: pid} do
+    assert {:error, %Refusal{code: :resource_limit, details: %{limit: 1}}} =
+             T.call(pid, "version", %{}, max_response_bytes: 1)
+
+    assert {:ok, %{"version" => _}} = T.call(pid, "version", %{})
+  end
+
+  test "irregular artifact path (directory) is refused, not raised" do
+    assert {:error, %Refusal{code: :non_regular_file_refused}} =
+             T.start(System.tmp_dir!(), expected_sha256: :unpinned)
   end
 
   test "non-wasm bytes are refused" do
