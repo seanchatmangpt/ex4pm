@@ -14,6 +14,18 @@ silence means unchanged; state it.
 
 ## [Unreleased]
 
+- Security: `Ex4pm.PathConfinement.resolve/1` now follows symlinks with OS `..` semantics
+  (no lexical collapse inside link targets); link limit 32. `Ex4pm.Ggen.Generator.render/3`
+  reads the resolved template path and confines `ontology` and `queries` to the root.
+- Security (behavior change): `AutoFdePlannerReactor` planner allow-list is now fail-closed.
+  Without `config :ex4pm, :planner_dirs, [...]` (or the `:planner_dirs` step option) every
+  script is refused with `{:script_not_allowed, path}`. Public contract: UNCHANGED.
+  `:planner_dirs` now defaults to `[]`; dev and consumer apps must configure it explicitly.
+- Security: `Ex4pm.PathConfinement` is fail-closed on link-budget exhaustion: a symlink chain
+  longer than 32 hops returns `{:error, :eloop}` from `confine/2` and `resolve_checked/1`
+  (`within?/2` returns false; `resolve/1` raises `ArgumentError`) instead of passing the
+  unresolved remainder through.
+
 ## [26.11.10] - 2026-11-10
 
 Production release v26.11.10:

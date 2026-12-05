@@ -4,6 +4,8 @@ on:
     paths:
       - 'scripts/develop/evidence/**'
       - 'receipts/select/2026-08-23-evidence.json'
+permissions:
+  contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest

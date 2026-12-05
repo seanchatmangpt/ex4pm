@@ -31,7 +31,7 @@ jobs:
       - name: Verify exact subject identity
         run: test "$(git rev-parse HEAD)" = "$EX4PM_SUBJECT_SHA"
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # V2611-1315: SHA reused from xaas fly_deploy.yaml
 
       - name: Observe provider machine identities
         shell: bash

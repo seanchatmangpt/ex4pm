@@ -39,7 +39,7 @@ Selection is capability- and evidence-driven. An unavailable edge yields a typed
 
 ```elixir
 def deps do
-  [{:ex4pm, "~> 26.11.10"}]
+  [{:ex4pm, "~> 26.11"}]
 end
 ```
 
@@ -120,7 +120,7 @@ There are 33 algorithm adapters in `Ex4pmEngine.Wasm.AlgoRegistry` (`ls lib/ex4p
 
 ### The artifact
 
-New in 26.10.1: the admitted artifact is bundled at `priv/wasm4pm/wasm4pm_ex4pm_bindings.wasm` (zero imports, 70 function exports), and `Ex4pmEngine.Wasm.Host` (supervised by the application) boots it with no configuration. To use another build, build it with `crates/wasm4pm-ex4pm-bindings/scripts/build-wasm.sh` and set `EX4PM_WASM_ARTIFACT` / `config :ex4pm, :wasm4pm_artifact`. The digest is pinned in `priv/wasm4pm/MANIFEST.json` (override with `config :ex4pm, :wasm4pm_sha256`); a missing, mismatched or import-bearing artifact yields a typed `%Ex4pm.Refusal{}`. `artifact.path` in the manifest is informational only.
+New in 26.10.1: the admitted artifact is bundled at `priv/wasm4pm/wasm4pm_ex4pm_bindings.wasm` (zero imports, 70 function exports), and `Ex4pmEngine.Wasm.Host` (supervised by the application) boots it with no configuration. To use another build, build it in the sibling `wasm4pm` repo with `crates/wasm4pm-ex4pm-bindings/scripts/build-wasm.sh` (path relative to the wasm4pm repo root, not ex4pm) and set `EX4PM_WASM_ARTIFACT` / `config :ex4pm, :wasm4pm_artifact`. The digest is pinned in `priv/wasm4pm/MANIFEST.json` (override with `config :ex4pm, :wasm4pm_sha256`); a missing, mismatched or import-bearing artifact yields a typed `%Ex4pm.Refusal{}`. `artifact.path` in the manifest is informational only.
 
 ```elixir
 {:ok, transports} = Ex4pmEngine.Wasm.RealTransport.all_transports("/path/to/wasm4pm_ex4pm_bindings.wasm")

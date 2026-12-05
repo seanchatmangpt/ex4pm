@@ -3,7 +3,7 @@
 This document explains the authority chain as implemented in the **ex4pm core
 engine** (`/Users/sac/ex4pm`), not the Ash projection layer. Where a concept
 exists only in the wrapper, that is stated explicitly and the reader is pointed
-at the sibling repo (`~/ash_ex4pm`, which pins `{:ex4pm, "== 26.10.1"}` in its
+at the sibling repo (`~/ash_ex4pm`, which pins `{:ex4pm, "== 26.11.10"}` in its
 `mix.exs`). Everything below is grounded in ex4pm's own source.
 
 ## The authority chain

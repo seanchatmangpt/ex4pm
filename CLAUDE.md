@@ -51,6 +51,16 @@ npx playwright test tests/e2e/aalst_adversarial.spec.ts
 `ex4pm.powl.court`, `ex4pm.sabotage.court`. CI runs this plus the Chicago crown twice (plain
 distribution, then `inet_tls` distribution) — see `docs/CHICAGO.md`.
 
+Tests with external prerequisites FAIL loudly by default when the prerequisite is missing
+(never a silent skip or green pass). Tags and prerequisites:
+
+- `requires_rdflib_venv` — needs `/tmp/airo-venv/bin/python` with `rdflib` installed.
+- `requires_live_ocel` (with `live_external`) — needs
+  `/Users/sac/xaas/priv/ocel/ash-actions.ndjson`.
+
+Opt-out: `EX4PM_ALLOW_SKIP_PREREQ=1 mix test` — `test/test_helper.exs` then adds a tag to the
+ExUnit `exclude` list only when its prerequisite is absent (shown as excluded, not passed).
+
 ## Flat library architecture
 
 One Mix app (`:ex4pm`). Most library code lives under `lib/ex4pm/`; related namespaces live in

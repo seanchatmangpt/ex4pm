@@ -25,6 +25,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # TODO(V2611-1316): replace master URL with pinned elan release tag URL
+          # (tag + sha256 of elan-init.sh needed from `gh api`) and add `sha256sum -c` before running.
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Elaborate soundness and completeness

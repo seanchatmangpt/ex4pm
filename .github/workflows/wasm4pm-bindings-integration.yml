@@ -80,7 +80,7 @@ jobs:
           test "$(git -C .ci/wasm4pm rev-parse HEAD)" = "$WASM4PM_BINDINGS_SHA"
 
       # Must match wasm4pm's rust-toolchain.toml pin (nightly-2026-04-15).
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # nightly-2026-04-15
         with:
           toolchain: nightly-2026-04-15
           targets: wasm32-unknown-unknown

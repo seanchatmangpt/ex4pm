@@ -45,13 +45,26 @@ $CTL delete pod "$TARGET_POD" --grace-period=0 --force
 # Wait for traffic generator
 wait $TRAFFIC_PID
 
-SUCCESS_COUNT=$(grep -c "200" "$TRAFFIC_LOG" || true)
+MIN_TOTAL=30
+MIN_RATIO_PCT=83   # 25/30
+
+if [ ! -s "$TRAFFIC_LOG" ]; then
+  echo "FAIL: traffic log missing or empty: $TRAFFIC_LOG"
+  exit 1
+fi
+
+# Exact whole-line match on the status field; grep -c exits 1 on zero matches.
+SUCCESS_COUNT=$(grep -cx "200" "$TRAFFIC_LOG" || test $? -eq 1)
 TOTAL_COUNT=$(wc -l < "$TRAFFIC_LOG" | tr -d ' ')
 rm -f "$TRAFFIC_LOG"
 
 echo "Traffic during chaos kill: $SUCCESS_COUNT / $TOTAL_COUNT successful"
-if [ "$SUCCESS_COUNT" -lt 25 ]; then
-  echo "FAIL: Too many dropped requests during pod kill"
+if [ "$TOTAL_COUNT" -lt "$MIN_TOTAL" ]; then
+  echo "FAIL: only $TOTAL_COUNT of $MIN_TOTAL expected probes were recorded"
+  exit 1
+fi
+if [ $((SUCCESS_COUNT * 100)) -lt $((TOTAL_COUNT * MIN_RATIO_PCT)) ]; then
+  echo "FAIL: Too many dropped requests during pod kill (need >= ${MIN_RATIO_PCT}%)"
   exit 1
 fi
 echo "✓ Zero-downtime traffic sustained during pod termination!"

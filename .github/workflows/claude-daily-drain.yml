@@ -27,6 +27,7 @@ jobs:
           fetch-depth: 0
 
       - name: Execute one bounded work cell
+        # TODO(V2611-1315): pin SHA (needs `gh api repos/anthropics/claude-code-action/git/ref/tags/v1`)
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}

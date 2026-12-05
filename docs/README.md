@@ -33,7 +33,7 @@ The ex4pm process-mining family — these are sibling checkouts, not
 dependencies of ex4pm:
 
 - `~/ash_ex4pm` — `docs/diataxis/index.md` — the Ash projection layer
-  wrapping this engine (pins `{:ex4pm, "== 26.10.1"}` in its `mix.exs`).
+  wrapping this engine (pins `{:ex4pm, "== 26.11.10"}` in its `mix.exs`).
 - `~/beam4pm` — `docs/diataxis/` — the OCEL engine and evidence emitter
   that consumes ex4pm's `Ex4pm.Stream.Ingest` / BRCE runtime via
   `ash_ex4pm`.

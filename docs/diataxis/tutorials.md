@@ -12,7 +12,7 @@ receipt -> replay -> bounded standing` (see `explanation.md` in this directory).
 ## 1. Setup
 
 ```elixir
-Mix.install([{:ex4pm, "~> 26.10"}])
+Mix.install([{:ex4pm, "~> 26.11"}])
 ```
 
 Or, from a clone of this repository:

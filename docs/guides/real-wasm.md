@@ -8,8 +8,8 @@ actually ran the request.
 
 ## Get the artifact
 
-- **Bundled (new in 26.10.1):** `priv/wasm4pm/wasm4pm_ex4pm_bindings.wasm`
-  (2204812 bytes, zero imports, 70 function exports: 4 core plus 33 algorithms times
+- **Bundled:** `priv/wasm4pm/wasm4pm_ex4pm_bindings.wasm`
+  (zero imports, 70 function exports: 4 core plus 33 algorithms times
   request/replay, plus `memory`). `priv/wasm4pm/MANIFEST.json` pins it.
 - **Build it yourself:** in a wasm4pm checkout run
   `crates/wasm4pm-ex4pm-bindings/scripts/build-wasm.sh`; the output is
@@ -28,7 +28,7 @@ either a re-pinned manifest or an explicit `expected_sha256`.
 shasum -a 256 priv/wasm4pm/wasm4pm_ex4pm_bindings.wasm
 ```
 
-## Zero-config: `Ex4pmEngine.Wasm.Host` (new in 26.10.1)
+## Zero-config: `Ex4pmEngine.Wasm.Host`
 
 The `:ex4pm` application supervises `Ex4pmEngine.Wasm.Host` (disable with
 `config :ex4pm, :wasm_host, false`). It resolves the artifact path by precedence: start opt
@@ -99,4 +99,4 @@ Failures are `%Ex4pm.Refusal{}` values, not raises:
 | `:invalid_encoding`, `:resource_limit`, `:abi_failure`, `:call_trapped`, `:call_timeout`, `:invalid_json`, `:malformed_response` | per-call transport failures |
 
 The `ptr/len` UTF-8 JSON ABI is the bindings crate's own; ex4pm does not invent an OCEL string
-ABI for arbitrary wasm-bindgen builds. See `docs/ARD-v26.9.x-wasm4pm-phase1.md`.
+ABI for arbitrary wasm-bindgen builds. See `docs/archive/ARD-v26.9.x-wasm4pm-phase1.md`.

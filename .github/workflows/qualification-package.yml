@@ -24,8 +24,8 @@ jobs:
       - name: Verify exact subject identity
         run: test "$(git rev-parse HEAD)" = "$EX4PM_SUBJECT_SHA"
 
-      - name: Verify atomic v26.8.23 release graph
-        run: python3 scripts/check-release-version.py 26.8.23
+      - name: Verify atomic release graph (version derived from mix.exs)
+        run: python3 scripts/check-release-version.py
 
       - uses: erlef/setup-beam@v1
         with:
