@@ -52,7 +52,7 @@ defmodule Ex4pm.Qualification.ChicagoAuditor do
     Ex4pmEngine.Reactors.BEAMOps.BookValidationReactor,
     Ex4pmEngine.Reactors.BEAMOps.ClusterRebalanceReactor,
     Ex4pmEngine.Reactors.BEAMOps.OcpqAdversarialReactor,
-    Ex4pmEngine.Reactors.BEAMOps.PromexAuditReactor,
+    Ex4pmEngine.Reactors.BEAMOps.PromExAuditReactor,
     Ex4pmEngine.Reactors.BEAMOps.RollingDeploymentReactor,
     Ex4pmEngine.Reactors.Chicago.ChicagoProcessIntelligenceReactor,
     Ex4pmEngine.Reactors.Chicago.ChicagoSagaRollbackReactor,
@@ -78,7 +78,7 @@ defmodule Ex4pm.Qualification.ChicagoAuditor do
   ]
 
   def audit do
-    test_files = Path.wildcard("apps/*/test/**/*.exs")
+    test_files = Path.wildcard("{test,apps/*/test}/**/*.exs")
     test_sources = Enum.map(test_files, &File.read!/1) |> Enum.join("\n")
 
     # Real dynamic scan of test code for module references
@@ -119,6 +119,14 @@ defmodule Ex4pm.Qualification.ChicagoAuditor do
       end)
       |> Enum.sum()
 
+    standing =
+      cond do
+        chicago_tests_count == 0 -> :unknown
+        overall_utilization >= 100.0 -> :alive
+        overall_utilization > 0.0 -> :partial_alive
+        true -> :unknown
+      end
+
     %{
       total_resources: total_resources,
       resources_tested: resources_tested,
@@ -130,7 +138,7 @@ defmodule Ex4pm.Qualification.ChicagoAuditor do
       algos_tested: algos_tested,
       algo_utilization: algo_utilization,
       overall_utilization: overall_utilization,
-      standing: :alive,
+      standing: standing,
       chicago_tests_count: chicago_tests_count
     }
   end

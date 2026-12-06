@@ -18,7 +18,7 @@ defmodule Ex4pm.Qualification.LieFinder do
   @doc "Scans all Elixir source files in the project and returns a list of findings."
   def scan(root_dir \\ ".") do
     ex_files =
-      Path.wildcard(Path.join(root_dir, "apps/*/lib/**/*.ex"))
+      Path.wildcard(Path.join(root_dir, "{lib,apps/*/lib}/**/*.ex"))
       |> Enum.reject(&String.contains?(&1, "/test/"))
 
     Enum.flat_map(ex_files, &scan_file/1)

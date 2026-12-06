@@ -19,7 +19,7 @@ defmodule Mix.Tasks.Ex4pm.Lint.Truth do
     Mix.Task.run("compile")
 
     root = List.first(args) || "."
-    findings = LieFinder.scan(root)
+    findings = LieFinder.scan(root) ++ LieFinder.scan_tests(root)
 
     if findings == [] do
       Mix.shell().info("\n=======================================================")

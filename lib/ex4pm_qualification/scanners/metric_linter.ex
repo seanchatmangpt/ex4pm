@@ -11,7 +11,7 @@ defmodule Ex4pm.Qualification.Scanners.MetricLinter do
   @suspicious_vars [:fitness, :precision, :p_production_success, :prob_success]
 
   def scan(root_dir \\ ".") do
-    Path.wildcard(Path.join(root_dir, "apps/*/lib/**/*.ex"))
+    Path.wildcard(Path.join(root_dir, "{lib,apps/*/lib}/**/*.ex"))
     |> Enum.flat_map(&scan_file/1)
   end
 

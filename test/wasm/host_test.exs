@@ -1,20 +1,18 @@
 defmodule Ex4pmEngine.Wasm.HostTest do
   @moduledoc """
   Real, no-mock proof of the supervised wasm host: real artifact, real Wasmex
-  instance, real kill/recovery. Artifact via EX4PM_WASM_ARTIFACT.
+  instance, real kill/recovery. Artifact via `Ex4pm.Test.WasmArtifact.path/0`.
   """
   use ExUnit.Case, async: false
 
   alias Ex4pm.Refusal
+  alias Ex4pm.Test.WasmArtifact
   alias Ex4pmEngine.Wasm.{Discover, Host}
 
-  @artifact System.get_env("EX4PM_WASM_ARTIFACT") ||
-              Path.expand(
-                "~/wasm4pm/target/wasm32-unknown-unknown/release/wasm4pm_ex4pm_bindings.wasm"
-              )
+  @artifact WasmArtifact.path()
 
-  if not File.regular?(@artifact) and System.get_env("EX4PM_WASM_REQUIRED") != "1" do
-    @moduletag skip: "wasm artifact not built: #{@artifact}"
+  if reason = WasmArtifact.skip_reason() do
+    @moduletag skip: reason
   end
 
   @subject %{traces: [["a", "b", "c"], ["a", "b"]]}
@@ -29,7 +27,7 @@ defmodule Ex4pmEngine.Wasm.HostTest do
         do: Supervisor.start_child(Ex4pm.Supervisor, Host)
     end)
 
-    pin = :crypto.hash(:sha256, File.read!(@artifact)) |> Base.encode16(case: :lower)
+    pin = WasmArtifact.pin()
     {:ok, pin: pin}
   end
 
