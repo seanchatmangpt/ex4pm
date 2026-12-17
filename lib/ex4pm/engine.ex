@@ -46,6 +46,7 @@ defmodule Ex4pm.Engine.Registry do
     Ex4pmPlan,
     Ferroplan,
     Nif,
+    Planlaw,
     Remote,
     Wasm,
     WasmRemote
@@ -71,9 +72,10 @@ defmodule Ex4pm.Engine.Registry do
                Nif,
                Remote,
                WasmRemote,
-               # Native ferroplan engine: explicit-only (`engine: :ferroplan`), no ranked
-               # preference; falls to the default (99) clause below.
-               Ferroplan
+               # Native ferroplan & zero-import planlaw engines: explicit-only
+               # (`engine: :ferroplan` / `engine: :planlaw`), rank 99 default.
+               Ferroplan,
+               Planlaw
              ]
 
   def engines, do: @engines

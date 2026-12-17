@@ -100,7 +100,7 @@ defmodule Ex4pmEngine.Decomposition.WFNetToPOWL do
          }}
 
       {:error, _} ->
-        partition_mg(net)
+        {:error, :"0xE890"}
     end
   end
 
