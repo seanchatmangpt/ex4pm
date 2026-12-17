@@ -5,6 +5,7 @@ defmodule Ex4pm.EnginePlanlawTest do
   alias Ex4pm.Engine.{Planlaw, Result}
   alias Ex4pm.Refusal
   alias Ex4pmEngine.Decomposition.WFNetToPOWL
+  alias Ex4pmEngine.POWL.Node
   alias Ex4pmEngine.Wasm.Admission
   alias Ex4pmEngine.WorkflowNet
 
@@ -95,6 +96,102 @@ defmodule Ex4pm.EnginePlanlawTest do
       }
 
       assert {:error, :"0xE890"} = WFNetToPOWL.convert(bad_net)
+    end
+
+    test "Green Witness: decomposes valid State Machine exclusive-choice net into ChoiceGraph" do
+      sm_net = %WorkflowNet{
+        id: "valid_sm_choice",
+        places: %{
+          "p_in" => %WorkflowNet.Place{id: "p_in"},
+          "p_out" => %WorkflowNet.Place{id: "p_out"}
+        },
+        transitions: %{
+          "t_a" => %WorkflowNet.Transition{id: "t_a", label: "BranchA"},
+          "t_b" => %WorkflowNet.Transition{id: "t_b", label: "BranchB"}
+        },
+        arcs: [
+          {"p_in", "t_a"},
+          {"t_a", "p_out"},
+          {"p_in", "t_b"},
+          {"t_b", "p_out"}
+        ],
+        source_place: "p_in",
+        sink_place: "p_out"
+      }
+
+      assert {:ok, %Node{operator: :choice_graph, children: children}} =
+               WFNetToPOWL.convert(sm_net)
+
+      assert length(children) == 2
+    end
+
+    test "Red Witness: refuses PT/TP-handle cross-cutting concurrency+choice net with {:error, :\"0xE890\"}" do
+      # Neither a Marked Graph (p1 has 2 outputs, p3 has 2 inputs)
+      # nor a State Machine (s has 2 outputs, j has 2 inputs).
+      pt_tp_net = %WorkflowNet{
+        id: "non_separable_pt_tp_handle",
+        places: %{
+          "p0" => %WorkflowNet.Place{id: "p0"},
+          "p1" => %WorkflowNet.Place{id: "p1"},
+          "p2" => %WorkflowNet.Place{id: "p2"},
+          "p3" => %WorkflowNet.Place{id: "p3"},
+          "p5" => %WorkflowNet.Place{id: "p5"},
+          "p6" => %WorkflowNet.Place{id: "p6"}
+        },
+        transitions: %{
+          "s" => %WorkflowNet.Transition{id: "s", label: "Split"},
+          "x" => %WorkflowNet.Transition{id: "x", label: "X"},
+          "z" => %WorkflowNet.Transition{id: "z", label: "Z"},
+          "y" => %WorkflowNet.Transition{id: "y", label: "Y"},
+          "j" => %WorkflowNet.Transition{id: "j", label: "Join"}
+        },
+        arcs: [
+          {"p0", "s"},
+          {"s", "p1"},
+          {"s", "p2"},
+          {"p1", "x"},
+          {"x", "p3"},
+          {"p1", "z"},
+          {"z", "p3"},
+          {"p2", "y"},
+          {"y", "p5"},
+          {"p3", "j"},
+          {"p5", "j"},
+          {"j", "p6"}
+        ],
+        source_place: "p0",
+        sink_place: "p6"
+      }
+
+      assert {:error, :"0xE890"} = WFNetToPOWL.convert(pt_tp_net)
+    end
+
+    test "Red Witness: refuses cyclic Marked Graph net with {:error, :\"0xE890\"}" do
+      cyclic_mg = %WorkflowNet{
+        id: "cyclic_marked_graph",
+        places: %{
+          "p_in" => %WorkflowNet.Place{id: "p_in"},
+          "p1" => %WorkflowNet.Place{id: "p1"},
+          "p2" => %WorkflowNet.Place{id: "p2"},
+          "p_out" => %WorkflowNet.Place{id: "p_out"}
+        },
+        transitions: %{
+          "t1" => %WorkflowNet.Transition{id: "t1", label: "Step1"},
+          "t2" => %WorkflowNet.Transition{id: "t2", label: "Step2"}
+        },
+        arcs: [
+          {"p_in", "t1"},
+          {"t1", "p1"},
+          {"p1", "t2"},
+          {"t2", "p2"},
+          {"p2", "t1"},
+          {"t2", "p_out"}
+        ],
+        source_place: "p_in",
+        sink_place: "p_out"
+      }
+
+      assert {:error, :"0xE890"} = WFNetToPOWL.convert(cyclic_mg)
     end
   end
 end

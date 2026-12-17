@@ -35,10 +35,10 @@ defmodule Ex4pmEngine.Decomposition.WFNetToPOWL do
         end
 
       _multiple ->
-        if marked_graph?(net) do
-          partition_mg(net)
-        else
-          partition_sm(net)
+        cond do
+          marked_graph?(net) -> partition_mg(net)
+          state_machine?(net) -> partition_sm(net)
+          true -> {:error, :"0xE890"}
         end
     end
   end
@@ -49,16 +49,22 @@ defmodule Ex4pmEngine.Decomposition.WFNetToPOWL do
       Enum.flat_map(net.places, fn {p_id, _p} ->
         in_t = get_input_transitions(net, p_id)
         out_t = get_output_transitions(net, p_id)
-        for u <- in_t, v <- out_t, u != v, do: {to_string(u), to_string(v)}
+        for u <- in_t, v <- out_t, do: {to_string(u), to_string(v)}
       end)
       |> Enum.uniq()
 
-    nodes =
-      Enum.map(net.transitions, fn {t_id, t_struct} ->
-        POWL.activity(to_string(t_id), t_struct.label || to_string(t_id))
-      end)
+    node_ids = Enum.map(net.transitions, fn {t_id, _} -> to_string(t_id) end)
 
-    {:ok, POWL.partial_order("po_decomposed_#{net.id || "mg"}", nodes, poset)}
+    if acyclic_poset?(node_ids, poset) do
+      nodes =
+        Enum.map(net.transitions, fn {t_id, t_struct} ->
+          POWL.activity(to_string(t_id), t_struct.label || to_string(t_id))
+        end)
+
+      {:ok, POWL.partial_order("po_decomposed_#{net.id || "mg"}", nodes, poset)}
+    else
+      {:error, :"0xE890"}
+    end
   end
 
   @doc "Algorithm 2 `PartitionSM`: Decomposes State Machine into a Choice Graph."
@@ -108,6 +114,88 @@ defmodule Ex4pmEngine.Decomposition.WFNetToPOWL do
     Enum.all?(net.places, fn {p_id, _} ->
       length(get_input_transitions(net, p_id)) <= 1 and
         length(get_output_transitions(net, p_id)) <= 1
+    end)
+  end
+
+  defp state_machine?(net) do
+    Enum.all?(net.transitions, fn {t_id, _} ->
+      length(get_input_places(net, t_id)) <= 1 and
+        length(get_output_places(net, t_id)) <= 1
+    end)
+  end
+
+  defp acyclic_poset?(node_ids, edges) do
+    node_set = MapSet.new(node_ids)
+
+    {adj, in_deg} =
+      Enum.reduce(
+        edges,
+        {Map.new(node_ids, &{&1, []}), Map.new(node_ids, &{&1, 0})},
+        fn {u, v}, {a, d} ->
+          if MapSet.member?(node_set, u) and MapSet.member?(node_set, v) do
+            {Map.update!(a, u, &[v | &1]), Map.update!(d, v, &(&1 + 1))}
+          else
+            {a, d}
+          end
+        end
+      )
+
+    queue =
+      in_deg
+      |> Enum.filter(fn {_k, deg} -> deg == 0 end)
+      |> Enum.map(fn {k, _} -> k end)
+      |> :queue.from_list()
+
+    kahn_drain(queue, adj, in_deg, 0) == MapSet.size(node_set)
+  end
+
+  defp kahn_drain(queue, adj, in_deg, visited) do
+    case :queue.out(queue) do
+      {:empty, _} ->
+        visited
+
+      {{:value, u}, rest} ->
+        {next_queue, next_in_deg} =
+          Enum.reduce(Map.get(adj, u, []), {rest, in_deg}, fn v, {q, d} ->
+            new_deg = Map.fetch!(d, v) - 1
+            next_d = Map.put(d, v, new_deg)
+
+            if new_deg == 0 do
+              {:queue.in(v, q), next_d}
+            else
+              {q, next_d}
+            end
+          end)
+
+        kahn_drain(next_queue, adj, next_in_deg, visited + 1)
+    end
+  end
+
+  defp get_input_places(net, transition_id) do
+    Enum.filter(net.arcs, fn
+      %WorkflowNet.Arc{source: s, target: d} ->
+        d == transition_id and Map.has_key?(net.places, s)
+
+      {s, d} ->
+        d == transition_id and Map.has_key?(net.places, s)
+    end)
+    |> Enum.map(fn
+      %WorkflowNet.Arc{source: s} -> s
+      {s, _} -> s
+    end)
+  end
+
+  defp get_output_places(net, transition_id) do
+    Enum.filter(net.arcs, fn
+      %WorkflowNet.Arc{source: s, target: d} ->
+        s == transition_id and Map.has_key?(net.places, d)
+
+      {s, d} ->
+        s == transition_id and Map.has_key?(net.places, d)
+    end)
+    |> Enum.map(fn
+      %WorkflowNet.Arc{target: d} -> d
+      {_, d} -> d
     end)
   end
 
