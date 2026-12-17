@@ -85,4 +85,38 @@ defmodule Ex4pm.Engine.Discovery.InductiveMinerTest do
       assert {:ok, %ProcessTree{kind: :tau}} = InductiveMiner.mine([])
     end
   end
+
+  describe "mine/2 — strict: true 0xE890 fail-closed gate" do
+    test "Green Witness: admits fully-explained sequence and exclusive-choice logs under strict: true" do
+      assert {:ok, %ProcessTree{kind: :sequence, children: seq_children}} =
+               InductiveMiner.mine([["a", "b", "c"], ["a", "b", "c"]], strict: true)
+
+      assert Enum.map(seq_children, & &1.label) == ["a", "b", "c"]
+
+      assert {:ok, %ProcessTree{kind: :exclusive_choice, children: xor_children}} =
+               InductiveMiner.mine([["x"], ["y"]], strict: true)
+
+      assert Enum.map(xor_children, & &1.label) |> Enum.sort() == ["x", "y"]
+    end
+
+    test "Red Witness: refuses top-level FlowerFallback with {:error, :\"0xE890\", fallbacks} under strict: true" do
+      log = [["a", "b"], ["b", "a"]]
+
+      assert {:error, :"0xE890", [%InductiveMiner.FlowerFallback{} = fb]} =
+               InductiveMiner.mine(log, strict: true)
+
+      assert Enum.sort(fb.activities) == ["a", "b"]
+    end
+
+    test "Red Witness: refuses nested recursive FlowerFallback under valid sequence cut with {:error, :\"0xE890\", fallbacks}" do
+      # Top-level sequence cut separates "a" from {"b", "c"}, then {"b", "c"} interleaves
+      # in both orders and hits FlowerFallback inside the recursive call.
+      log = [["a", "b", "c"], ["a", "c", "b"]]
+
+      assert {:error, :"0xE890", [%InductiveMiner.FlowerFallback{} = fb]} =
+               InductiveMiner.mine(log, strict: true)
+
+      assert Enum.sort(fb.activities) == ["b", "c"]
+    end
+  end
 end

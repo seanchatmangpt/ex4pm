@@ -93,18 +93,25 @@ defmodule Ex4pm.Engine.Discovery.InductiveMiner do
   Discovers a process tree from a real event log via recursive DFG-cut
   detection. Returns `{:ok, %ProcessTree{}}` when the base case or an
   implemented cut (exclusive-choice, sequence) fully explains the log's
-  alphabet at every recursion level, or `{:partial, %FlowerFallback{}}` the
-  moment an unimplemented case (parallel/loop/fall-through) is hit anywhere
-  in the recursion — the whole result is downgraded to `:partial`, it is
-  never silently reported as `:ok` with a wrong tree.
+  alphabet at every recursion level, or `{:partial, %ProcessTree{}, [%FlowerFallback{}]}`
+  by default the moment an unimplemented case (parallel/loop/fall-through) is
+  hit anywhere in the recursion — the whole result is downgraded to `:partial`,
+  it is never silently reported as `:ok` with a wrong tree.
+
+  When `strict: true` is passed in `opts`, any `FlowerFallback` at the root or
+  in any recursive sub-log is refused fail-closed with `{:error, :"0xE890", fallbacks}`.
   """
-  @spec mine(event_log()) ::
-          {:ok, ProcessTree.t()} | {:partial, ProcessTree.t(), [FlowerFallback.t()]}
-  def mine(log) when is_list(log) do
+  @spec mine(event_log(), keyword()) ::
+          {:ok, ProcessTree.t()}
+          | {:partial, ProcessTree.t(), [FlowerFallback.t()]}
+          | {:error, :"0xE890", [FlowerFallback.t()]}
+  def mine(log, opts \\ []) when is_list(log) and is_list(opts) do
+    strict? = Keyword.get(opts, :strict, false)
     {tree, fallbacks} = do_mine(log)
 
     case fallbacks do
       [] -> {:ok, tree}
+      _ when strict? -> {:error, :"0xE890", fallbacks}
       _ -> {:partial, tree, fallbacks}
     end
   end
@@ -306,6 +313,7 @@ defmodule Ex4pm.Engine.Discovery.InductiveMiner do
           {:ok, l} -> Map.put(acc, a, [b | l])
         end
       end)
+
     indegree = Enum.reduce(0..(n - 1), Map.new(0..(n - 1), &{&1, 0}), fn _, acc -> acc end)
 
     indegree =
